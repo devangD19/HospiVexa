@@ -1,3 +1,6 @@
+import logging
+import os
+
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 from werkzeug.exceptions import HTTPException
@@ -65,6 +68,14 @@ def register_security_headers(app):
 
 def create_app(start_scheduler=False, config_overrides=None):
     """Application factory creating and configuring the Flask instance."""
+    log_level_name = os.getenv("LOG_LEVEL", "INFO").upper()
+    log_level = getattr(logging, log_level_name, logging.INFO)
+    if not logging.getLogger().handlers:
+        logging.basicConfig(
+            level=log_level,
+            format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        )
+
     app = Flask(__name__)
     app.config.from_object(Config)
     if config_overrides:
@@ -98,7 +109,7 @@ def create_app(start_scheduler=False, config_overrides=None):
     return app
 
 
-app = create_app(start_scheduler=True)
+app = create_app(start_scheduler=Config.ENABLE_EMBEDDED_SCHEDULER)
 
 
 if __name__ == "__main__":

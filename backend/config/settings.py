@@ -5,8 +5,9 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-ENV_PATH = BASE_DIR / ".env"
-load_dotenv(dotenv_path=ENV_PATH)
+_EXPLICIT_ENV_FILE = os.getenv("ENV_FILE", "").strip()
+ENV_PATH = Path(_EXPLICIT_ENV_FILE).expanduser().resolve() if _EXPLICIT_ENV_FILE else (BASE_DIR / ".env")
+load_dotenv(dotenv_path=ENV_PATH, override=False)
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,19 @@ class Config:
     API_VERSION = "1.1.0"
 
     FLASK_ENV = os.getenv("FLASK_ENV", "development").strip().lower()
+    APP_ENV = os.getenv("APP_ENV", FLASK_ENV).strip().lower()
     DEBUG = os.getenv("FLASK_DEBUG", "false").strip().lower() == "true"
+    SIMULATED_WHATSAPP_DISPATCH = (
+        os.getenv("SIMULATED_WHATSAPP_DISPATCH", "false").strip().lower() == "true"
+    )
+    ENABLE_EMBEDDED_SCHEDULER = (
+        os.getenv(
+            "ENABLE_EMBEDDED_SCHEDULER",
+            "false" if APP_ENV == "production" else "true",
+        ).strip().lower()
+        == "true"
+    )
+    DEMO_DB_NAME = os.getenv("DEMO_DB_NAME", "hospital_campaign_demo").strip()
 
     SECRET_KEY = os.getenv("SECRET_KEY", "").strip() or _EPHEMERAL_DEV_SECRET
     JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "").strip() or _EPHEMERAL_DEV_JWT_SECRET
@@ -133,9 +146,31 @@ class Config:
         return bool(host and sender)
 
     @classmethod
+    def get_app_env(cls, app_config=None):
+        cfg = app_config or {}
+        if "APP_ENV" in cfg and str(cfg["APP_ENV"]).strip():
+            return str(cfg["APP_ENV"]).strip().lower()
+        if "FLASK_ENV" in cfg and str(cfg["FLASK_ENV"]).strip():
+            return str(cfg["FLASK_ENV"]).strip().lower()
+        return cls.APP_ENV
+
+    @classmethod
     def is_production(cls, app_config=None):
-        env = (app_config or {}).get("FLASK_ENV", cls.FLASK_ENV)
-        return str(env).strip().lower() == "production"
+        return cls.get_app_env(app_config) == "production"
+
+    @classmethod
+    def is_demo(cls, app_config=None):
+        return cls.get_app_env(app_config) == "demo"
+
+    @classmethod
+    def is_simulated_whatsapp(cls, app_config=None):
+        """Return True ONLY when simulated dispatch is enabled outside production."""
+        if cls.is_production(app_config):
+            return False
+        cfg = app_config or {}
+        if "SIMULATED_WHATSAPP_DISPATCH" in cfg:
+            return bool(cfg["SIMULATED_WHATSAPP_DISPATCH"])
+        return bool(cls.SIMULATED_WHATSAPP_DISPATCH)
 
     @classmethod
     def is_whatsapp_configured(cls):
@@ -144,23 +179,47 @@ class Config:
 
     @classmethod
     def validate_runtime_config(cls, app_config=None):
-        """Reject insecure configurations in production and warn clearly in development."""
+        """Reject insecure or cross-environment configurations clearly on startup."""
         cfg = app_config or {}
-        is_prod = cls.is_production(cfg)
+        app_env = cls.get_app_env(cfg)
+        is_prod = app_env == "production"
+        is_demo = app_env == "demo"
         debug = bool(cfg.get("DEBUG", cls.DEBUG))
         secret_key = str(cfg.get("SECRET_KEY", cls.SECRET_KEY) or "").strip()
         jwt_secret = str(cfg.get("JWT_SECRET_KEY", cls.JWT_SECRET_KEY) or "").strip()
         cors_origins = cfg.get("CORS_ORIGINS", cls.CORS_ORIGINS)
         allow_unsigned = bool(cfg.get("ALLOW_UNSIGNED_WEBHOOKS", cls.ALLOW_UNSIGNED_WEBHOOKS))
+        simulated_wa = bool(cfg.get("SIMULATED_WHATSAPP_DISPATCH", cls.SIMULATED_WHATSAPP_DISPATCH))
         wa_secret = str(cfg.get("WHATSAPP_APP_SECRET", cls.WHATSAPP_APP_SECRET) or "").strip()
+        db_name = str(cfg.get("DB_NAME", cls.DB_NAME) or "").strip().lower()
+
+        if app_env not in {"development", "demo", "testing", "production"}:
+            raise RuntimeError(
+                f"Invalid APP_ENV='{app_env}'. Allowed values: development, demo, testing, production."
+            )
 
         if "*" in cors_origins:
             raise ValueError("CORS_ORIGINS must not contain wildcard '*' when credentials are enabled.")
+
+        if is_demo and not cfg.get("TESTING"):
+            if not (db_name == "hospital_campaign_demo" or db_name.endswith("_demo")):
+                raise RuntimeError(
+                    f"DEMO safety guard blocked startup: DB_NAME='{db_name}' is not a demo database. "
+                    "Use 'hospital_campaign_demo' (or a database name ending with '_demo')."
+                )
+            if debug:
+                logger.warning("Running DEMO mode with FLASK_DEBUG=true; consider setting FLASK_DEBUG=false.")
 
         if is_prod:
             errors = []
             if debug:
                 errors.append("FLASK_DEBUG must be false in production.")
+            if simulated_wa:
+                errors.append("SIMULATED_WHATSAPP_DISPATCH must be false in production.")
+            if db_name == "hospital_campaign_demo" or db_name.endswith("_demo") or db_name.endswith("_test"):
+                errors.append(
+                    f"Production safety guard rejected non-production DB_NAME='{db_name}'."
+                )
             if cls._USING_EPHEMERAL_SECRET or secret_key in _WEAK_SECRET_VALUES or len(secret_key) < 32:
                 errors.append("SECRET_KEY must be explicitly set to a strong secret (>= 32 chars) in production.")
             if cls._USING_EPHEMERAL_JWT_SECRET or jwt_secret in _WEAK_SECRET_VALUES or len(jwt_secret) < 32:
@@ -175,12 +234,20 @@ class Config:
                 errors.append("WHATSAPP_APP_SECRET is required in production when WhatsApp API is configured.")
             if errors:
                 raise RuntimeError("Insecure production configuration detected:\n - " + "\n - ".join(errors))
+            if any("localhost" in o or "127.0.0.1" in o for o in cors_origins):
+                logger.warning("CORS_ORIGINS contains localhost/127.0.0.1 in production mode.")
         else:
             if not cfg.get("TESTING"):
                 if cls._USING_EPHEMERAL_SECRET or cls._USING_EPHEMERAL_JWT_SECRET:
                     logger.warning(
-                        "SECRET_KEY/JWT_SECRET_KEY not set in backend/.env; using ephemeral process-only keys. "
-                        "Tokens will invalidate on restart."
+                        "SECRET_KEY/JWT_SECRET_KEY not set in %s; using ephemeral process-only keys. "
+                        "Tokens will invalidate on restart.",
+                        ENV_PATH.name,
+                    )
+                if simulated_wa:
+                    logger.info(
+                        "SIMULATED_WHATSAPP_DISPATCH=true: outbound Meta Graph API calls are disabled; "
+                        "messages will be recorded strictly as 'simulated'."
                     )
                 if not wa_secret and not allow_unsigned:
                     logger.info(

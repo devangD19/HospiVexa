@@ -40,6 +40,7 @@ def refresh_campaign_queue_counters(cur, campaign_id):
             SUM(delivery_status = 'read') AS read_count,
             SUM(delivery_status = 'failed') AS failed_count,
             SUM(delivery_status = 'skipped_opt_out') AS skipped_count,
+            SUM(delivery_status = 'simulated') AS simulated_count,
             SUM(delivery_status IN ('pending', 'queued')) AS queued_count
         FROM campaign_recipients
         WHERE campaign_id = %s
@@ -55,6 +56,7 @@ def refresh_campaign_queue_counters(cur, campaign_id):
             read_count = %s,
             failed_count = %s,
             skipped_count = %s,
+            simulated_count = %s,
             queued_count = %s
         WHERE id = %s
         """,
@@ -64,6 +66,7 @@ def refresh_campaign_queue_counters(cur, campaign_id):
             int(c.get("read_count") or 0),
             int(c.get("failed_count") or 0),
             int(c.get("skipped_count") or 0),
+            int(c.get("simulated_count") or 0),
             int(c.get("queued_count") or 0),
             campaign_id,
         ),
@@ -203,12 +206,13 @@ def _finalize_campaign_if_done(cur, campaign_id):
 
     if remaining == 0:
         cur.execute(
-            "SELECT sent_count, failed_count, status FROM campaigns WHERE id = %s",
+            "SELECT sent_count, simulated_count, failed_count, status FROM campaigns WHERE id = %s",
             (campaign_id,),
         )
         row = cur.fetchone()
         if row and row["status"] == "running":
-            final_status = "failed" if (row["sent_count"] == 0 and row["failed_count"] > 0) else "completed"
+            has_success = (int(row["sent_count"] or 0) + int(row.get("simulated_count") or 0)) > 0
+            final_status = "failed" if (not has_success and int(row["failed_count"] or 0) > 0) else "completed"
             cur.execute(
                 """
                 UPDATE campaigns
@@ -300,6 +304,46 @@ def process_claimed_job(job, backoff_base_seconds=30):
     )
 
     with db_cursor(commit=True) as cur:
+        if result["success"] and result.get("simulated"):
+            # Demo mode: NEVER mark simulated dispatches as genuinely 'sent' or 'delivered'.
+            cur.execute(
+                """
+                UPDATE dispatch_jobs
+                SET status = 'simulated', whatsapp_message_id = %s, claim_token = NULL, locked_at = NULL,
+                    error_code = NULL, error_message = NULL
+                WHERE id = %s AND claim_token = %s
+                """,
+                (result["message_id"], job["id"], job["claim_token"]),
+            )
+            cur.execute(
+                """
+                UPDATE campaign_recipients
+                SET delivery_status = 'simulated', whatsapp_message_id = %s, sent_at = NULL,
+                    retry_count = %s, last_attempt_at = UTC_TIMESTAMP(),
+                    error_code = NULL, error_message = NULL
+                WHERE id = %s
+                """,
+                (result["message_id"], max(0, job["attempts"] - 1), job["recipient_id"]),
+            )
+            cur.execute(
+                """
+                INSERT INTO message_logs
+                    (hospital_id, campaign_id, recipient_id, patient_id, whatsapp_message_id,
+                     direction, event_type, status, is_simulated, payload_json)
+                VALUES (%s, %s, %s, %s, %s, 'outbound', 'simulated_send', 'simulated', TRUE, %s)
+                """,
+                (
+                    job["hospital_id"],
+                    job["campaign_id"],
+                    job["recipient_id"],
+                    job["patient_id"],
+                    result["message_id"],
+                    json.dumps(result.get("response") or result["payload"]),
+                ),
+            )
+            _finalize_campaign_if_done(cur, job["campaign_id"])
+            return "simulated"
+
         if result["success"]:
             cur.execute(
                 """
@@ -410,7 +454,15 @@ def process_dispatch_queue(batch_size=20, hospital_id=None, campaign_id=None, ba
     """Recover stale jobs, atomically claim due jobs, and process them."""
     recovered = recover_stale_processing_jobs()
     jobs = claim_next_jobs(batch_size=batch_size, hospital_id=hospital_id, campaign_id=campaign_id)
-    summary = {"recovered": recovered, "processed": 0, "sent": 0, "failed": 0, "retried": 0, "skipped": 0}
+    summary = {
+        "recovered": recovered,
+        "processed": 0,
+        "sent": 0,
+        "simulated": 0,
+        "failed": 0,
+        "retried": 0,
+        "skipped": 0,
+    }
     for job in jobs:
         outcome = process_claimed_job(job, backoff_base_seconds=backoff_base_seconds)
         summary["processed"] += 1

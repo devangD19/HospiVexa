@@ -2,12 +2,17 @@
 .env
 .env.*
 !.env.example
+!.env.demo.example
+!.env.production.example
 backend/.env
 backend/.env.*
 !backend/.env.example
+!backend/.env.demo.example
+!backend/.env.production.example
 frontend/.env
 frontend/.env.*
 !frontend/.env.example
+!frontend/.env.production.example
 *.pem
 *.key
 *.crt

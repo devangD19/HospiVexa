@@ -1,0 +1,21 @@
+# Example systemd service for Hospivexa Web API (Gunicorn)
+# Install to /etc/systemd/system/hospivexa-web.service
+
+[Unit]
+Description=Hospivexa Flask Web API (Gunicorn)
+After=network.target mysql.service
+
+[Service]
+Type=simple
+User=hospivexa
+Group=hospivexa
+WorkingDirectory=/opt/hospivexa/backend
+Environment=ENV_FILE=/etc/hospivexa/.env.production
+ExecStart=/opt/hospivexa/backend/venv/bin/gunicorn -w 2 -b 127.0.0.1:5000 --timeout 60 --access-logfile - --error-logfile - wsgi:app
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

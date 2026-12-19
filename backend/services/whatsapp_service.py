@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import logging
 import time
+import uuid
 from flask import current_app, has_app_context
 from mysql.connector import IntegrityError
 import requests
@@ -51,6 +52,7 @@ def get_hospital_whatsapp_status(hospital_id):
             "has_app_secret": False,
             "has_webhook_verify_token": False,
             "configured": False,
+            "simulated_mode": _is_simulated_mode(),
             "is_active": False,
             "webhook_fail_closed": True,
             "last_validated_at": None,
@@ -72,6 +74,7 @@ def get_hospital_whatsapp_status(hospital_id):
         "has_app_secret": is_credential_set(row["app_secret_encrypted"]),
         "has_webhook_verify_token": is_credential_set(row["webhook_verify_token_encrypted"]),
         "configured": bool(has_phone and has_token and row["is_active"]),
+        "simulated_mode": _is_simulated_mode(),
         "is_active": bool(row["is_active"]),
         "webhook_fail_closed": not bool(_cfg("ALLOW_UNSIGNED_WEBHOOKS", False)) or Config.is_production(),
         "last_validated_at": row["last_validated_at"],
@@ -234,8 +237,25 @@ def resolve_hospital_id_by_phone_number_id(phone_number_id):
     return int(row["hospital_id"]) if row else None
 
 
+def _is_simulated_mode():
+    app_cfg = current_app.config if has_app_context() else {}
+    return Config.is_simulated_whatsapp(app_cfg)
+
+
 def validate_hospital_whatsapp_config(hospital_id):
     """Validate WhatsApp configuration WITHOUT sending any real WhatsApp message."""
+    if _is_simulated_mode():
+        return {
+            "valid": False,
+            "simulated": True,
+            "status": "simulated_demo_mode",
+            "message": (
+                "DEMO mode is active (SIMULATED_WHATSAPP_DISPATCH=true). "
+                "Real Meta Graph API validation is disabled; campaigns run as simulated sends."
+            ),
+            "config": get_hospital_whatsapp_status(hospital_id),
+        }
+
     creds = get_decrypted_hospital_credentials(hospital_id)
     if creds["source"] != "hospital":
         raise APIError("Save your hospital's WhatsApp configuration before validating.", 400)
@@ -345,6 +365,26 @@ def send_template_message(
         header_parameters=header_parameters,
     )
 
+    if _is_simulated_mode():
+        sim_id = f"demo_sim_{uuid.uuid4().hex[:20]}"
+        return {
+            "success": True,
+            "simulated": True,
+            "configured": True,
+            "permanent": False,
+            "attempts": 1,
+            "message_id": sim_id,
+            "error_code": None,
+            "error_message": None,
+            "payload": payload,
+            "response": {
+                "simulated": True,
+                "mode": "demo",
+                "message_id": sim_id,
+                "note": "Simulated dispatch only — Meta WhatsApp Cloud API was NOT called.",
+            },
+        }
+
     if hospital_id is not None:
         creds = get_decrypted_hospital_credentials(hospital_id)
         phone_number_id = creds["phone_number_id"]
@@ -447,6 +487,12 @@ def send_template_message(
 
 def sync_templates_from_meta(hospital_id, admin_id):
     """Fetch approved/pending templates from the hospital's Meta WABA API and upsert locally."""
+    if _is_simulated_mode():
+        raise APIError(
+            "Template sync from Meta is disabled in DEMO simulated mode. "
+            "Use the seeded demo templates or add templates manually.",
+            400,
+        )
     creds = get_decrypted_hospital_credentials(hospital_id)
     if not creds["waba_id"] or not creds["access_token"]:
         raise APIError(

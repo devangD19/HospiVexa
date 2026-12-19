@@ -116,7 +116,10 @@ export default function AnalyticsView() {
             <span className="kpi-icon"><IconChart size={16} /></span>
           </div>
           <div className="kpi-value">{totals.total_sent}</div>
-          <div className="kpi-meta tabular">{totals.total_failed} failed</div>
+          <div className="kpi-meta tabular">
+            {totals.total_failed} failed
+            {totals.total_simulated > 0 ? ` · ${totals.total_simulated} simulated (demo)` : ''}
+          </div>
         </div>
         <div className="kpi-card">
           <div className="kpi-top">

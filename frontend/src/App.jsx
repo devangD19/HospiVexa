@@ -145,6 +145,7 @@ export default function App() {
   const [sessionNotice, setSessionNotice] = useState('');
   const [onboardingNotice, setOnboardingNotice] = useState('');
   const [publicLegalDoc, setPublicLegalDoc] = useState('');
+  const [platformInfo, setPlatformInfo] = useState({ demo_mode: false, simulated_whatsapp: false, environment: 'development' });
   const [tokenRoute, setTokenRoute] = useState(() => {
     const path = window.location.pathname;
     const params = new URLSearchParams(window.location.search);
@@ -164,8 +165,18 @@ export default function App() {
   useEffect(() => {
     async function bootstrap() {
       try {
-        const status = await api.getAuthStatus();
+        const [status, info] = await Promise.all([
+          api.getAuthStatus(),
+          api.getInfo().catch(() => null),
+        ]);
         setInitialized(Boolean(status.initialized));
+        if (info) {
+          setPlatformInfo({
+            demo_mode: Boolean(info.demo_mode),
+            simulated_whatsapp: Boolean(info.simulated_whatsapp),
+            environment: info.environment || 'development',
+          });
+        }
 
         if (getStoredToken()) {
           try {
@@ -251,6 +262,22 @@ export default function App() {
   if (!admin) {
     return (
       <>
+        {(platformInfo.demo_mode || platformInfo.simulated_whatsapp) && (
+          <div
+            role="status"
+            style={{
+              background: '#F4EDE3',
+              borderBottom: '1px solid #DFCBB0',
+              color: '#6C4A22',
+              padding: '7px 16px',
+              fontSize: 12.5,
+              textAlign: 'center',
+              fontWeight: 500,
+            }}
+          >
+            DEMO ENVIRONMENT — Fictional sample data only. WhatsApp dispatch is simulated and Meta API is not called.
+          </div>
+        )}
         {publicLegalDoc && (
           <LegalPageView
             documentType={publicLegalDoc}
@@ -363,6 +390,15 @@ export default function App() {
           </div>
 
           <div className="topbar-right">
+            {(platformInfo.demo_mode || platformInfo.simulated_whatsapp) && (
+              <span
+                className="badge badge-ochre"
+                title="Simulated WhatsApp dispatch active — Meta API is NOT called"
+                style={{ fontWeight: 600, letterSpacing: '0.03em' }}
+              >
+                DEMO MODE
+              </span>
+            )}
             {platformUser ? (
               <span className="status-pill">
                 <span className="status-dot online" />
@@ -391,6 +427,22 @@ export default function App() {
         </header>
 
         <main className="content">
+          {(platformInfo.demo_mode || platformInfo.simulated_whatsapp) && (
+            <div
+              role="status"
+              style={{
+                background: '#F4EDE3',
+                border: '1px solid #DFCBB0',
+                color: '#6C4A22',
+                borderRadius: 6,
+                padding: '9px 14px',
+                fontSize: 12.5,
+                marginBottom: 16,
+              }}
+            >
+              <strong>DEMO MODE:</strong> Showing fictional college demonstration data. Outbound WhatsApp sends are recorded strictly as <code>simulated</code> — the real Meta Cloud API is never called.
+            </div>
+          )}
           {activeTab === 'platform_verification' && platformUser && <PlatformAdminView />}
           {activeTab === 'dashboard' && verifiedHospital && <DashboardView onNavigate={handleSelectTab} />}
           {activeTab === 'patients' && verifiedHospital && <PatientsView admin={admin} />}

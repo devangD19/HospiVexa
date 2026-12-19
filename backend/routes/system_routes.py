@@ -48,9 +48,15 @@ def health():
 @system_bp.route("/api/info", methods=["GET"])
 def api_info():
     """Return non-sensitive platform capabilities and integration readiness."""
+    from flask import current_app
+    cfg = current_app.config
     return jsonify({
         "application": Config.APP_NAME,
         "version": Config.API_VERSION,
+        "environment": Config.get_app_env(cfg),
+        "demo_mode": Config.is_demo(cfg),
+        "simulated_whatsapp": Config.is_simulated_whatsapp(cfg),
+        "email_configured": Config.is_email_configured(cfg),
         "whatsapp_api_version": Config.WHATSAPP_API_VERSION,
         "whatsapp_configured": Config.is_whatsapp_configured(),
         "webhook_signature_configured": bool(Config.WHATSAPP_APP_SECRET),

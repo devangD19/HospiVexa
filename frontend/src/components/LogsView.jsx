@@ -11,6 +11,7 @@ function directionBadge(dir) {
 function statusBadge(status) {
   if (status === 'read' || status === 'delivered' || status === 'received') return 'badge badge-sage';
   if (status === 'failed') return 'badge badge-terracotta';
+  if (status === 'simulated') return 'badge badge-ochre';
   if (status === 'sent') return 'badge badge-slate';
   return 'badge badge-neutral';
 }

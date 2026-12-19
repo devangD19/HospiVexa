@@ -25,7 +25,8 @@ def get_analytics_overview(hospital_id):
                 COALESCE(SUM(sent_count), 0) AS total_sent,
                 COALESCE(SUM(delivered_count), 0) AS total_delivered,
                 COALESCE(SUM(read_count), 0) AS total_read,
-                COALESCE(SUM(failed_count), 0) AS total_failed
+                COALESCE(SUM(failed_count), 0) AS total_failed,
+                COALESCE(SUM(simulated_count), 0) AS total_simulated
             FROM campaigns
             WHERE hospital_id = %s
             """,
@@ -71,7 +72,7 @@ def get_analytics_overview(hospital_id):
         cur.execute(
             """
             SELECT id, name, status, total_recipients, sent_count, delivered_count,
-                   read_count, failed_count, scheduled_at, completed_at, created_at
+                   read_count, failed_count, simulated_count, scheduled_at, completed_at, created_at
             FROM campaigns
             WHERE hospital_id = %s
             ORDER BY id DESC
@@ -103,6 +104,7 @@ def get_analytics_overview(hospital_id):
             "total_delivered": total_delivered,
             "total_read": total_read,
             "total_failed": int(c_totals.get("total_failed") or 0),
+            "total_simulated": int(c_totals.get("total_simulated") or 0),
             "delivery_rate": compute_rate(total_delivered, total_sent),
             "read_rate": compute_rate(total_read, max(total_delivered, total_read, total_sent)),
         },

@@ -7,7 +7,7 @@ function statusBadge(status) {
   if (status === 'completed' || status === 'delivered' || status === 'read' || status === 'approved') return 'badge badge-sage';
   if (status === 'failed' || status === 'cancelled' || status === 'skipped_opt_out') return 'badge badge-terracotta';
   if (status === 'scheduled' || status === 'running' || status === 'sent' || status === 'queued') return 'badge badge-slate';
-  if (status === 'pending_approval') return 'badge badge-ochre';
+  if (status === 'pending_approval' || status === 'simulated') return 'badge badge-ochre';
   return 'badge badge-neutral';
 }
 

@@ -1,0 +1,22 @@
+# Example systemd service for Hospivexa Dispatch Worker
+# Install to /etc/systemd/system/hospivexa-worker.service
+# Run ONE supervised worker (or multiple safely via MySQL FOR UPDATE SKIP LOCKED).
+
+[Unit]
+Description=Hospivexa Durable MySQL Dispatch Worker
+After=network.target mysql.service
+
+[Service]
+Type=simple
+User=hospivexa
+Group=hospivexa
+WorkingDirectory=/opt/hospivexa/backend
+Environment=ENV_FILE=/etc/hospivexa/.env.production
+ExecStart=/opt/hospivexa/backend/venv/bin/python worker.py
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
