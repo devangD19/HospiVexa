@@ -1,6 +1,12 @@
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const TOKEN_KEY = 'hwc_admin_token';
 
+let unauthorizedHandler = null;
+
+export function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = fn;
+}
+
 export function getStoredToken() {
   return localStorage.getItem(TOKEN_KEY) || '';
 }
@@ -30,6 +36,9 @@ async function request(path, options = {}) {
 
   if (options.rawResponse) {
     if (!response.ok) {
+      if (response.status === 401 && token && unauthorizedHandler) {
+        unauthorizedHandler();
+      }
       const errData = await response.json().catch(() => ({}));
       throw new Error(errData.error || `Request failed with status ${response.status}`);
     }
@@ -38,6 +47,15 @@ async function request(path, options = {}) {
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (
+      response.status === 401 &&
+      token &&
+      unauthorizedHandler &&
+      !path.startsWith('/api/auth/login') &&
+      !path.startsWith('/api/auth/register')
+    ) {
+      unauthorizedHandler();
+    }
     const err = new Error(data.error || `Request failed (${response.status})`);
     err.status = response.status;
     err.details = data.details;
@@ -52,9 +70,11 @@ export const api = {
   getAuthStatus: () => request('/api/auth/status'),
   register: (payload) => request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   login: (payload) => request('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
+  logout: () => request('/api/auth/logout', { method: 'POST' }),
   getMe: () => request('/api/auth/me'),
   changePassword: (payload) =>
     request('/api/auth/change-password', { method: 'POST', body: JSON.stringify(payload) }),
+  getAdmins: () => request('/api/auth/admins'),
 
   getPatients: (params = {}) => {
     const query = new URLSearchParams(

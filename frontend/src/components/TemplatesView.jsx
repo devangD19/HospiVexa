@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
+import { IconAlert, IconCheckCircle } from './Icons';
 
 const EMPTY_TEMPLATE = {
   name: '',
@@ -8,10 +9,17 @@ const EMPTY_TEMPLATE = {
   header_text: '',
   body_text: 'Hello {{1}}, this is a reminder from City Hospital for your {{2}} visit.',
   footer_text: 'Reply STOP to opt out.',
-  approval_status: 'APPROVED',
+  approval_status: 'DRAFT',
 };
 
-export default function TemplatesView() {
+function statusBadge(status) {
+  if (status === 'APPROVED') return 'badge badge-sage';
+  if (status === 'REJECTED') return 'badge badge-terracotta';
+  if (status === 'PENDING') return 'badge badge-ochre';
+  return 'badge badge-neutral';
+}
+
+export default function TemplatesView({ admin }) {
   const [templates, setTemplates] = useState([]);
   const [form, setForm] = useState(EMPTY_TEMPLATE);
   const [editingId, setEditingId] = useState(null);
@@ -19,6 +27,8 @@ export default function TemplatesView() {
   const [previewResult, setPreviewResult] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  const canApprove = admin?.role === 'super_admin' || admin?.role === 'admin';
 
   async function loadTemplates() {
     setError('');
@@ -44,7 +54,7 @@ export default function TemplatesView() {
         setNotice('Template updated.');
       } else {
         await api.createTemplate(form);
-        setNotice('Template created.');
+        setNotice('Template saved.');
       }
       setForm(EMPTY_TEMPLATE);
       setEditingId(null);
@@ -83,7 +93,7 @@ export default function TemplatesView() {
     setError('');
     try {
       const res = await api.previewTemplate(tpl.id, sampleVars);
-      setPreviewResult(res);
+      setPreviewResult({ ...res, _tpl: tpl });
     } catch (err) {
       setError(err.message);
     }
@@ -101,184 +111,162 @@ export default function TemplatesView() {
     }
   }
 
-  function statusBadge(status) {
-    if (status === 'APPROVED') return 'badge badge-success';
-    if (status === 'REJECTED') return 'badge badge-danger';
-    if (status === 'PENDING') return 'badge badge-warning';
-    return 'badge badge-neutral';
-  }
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {error && <div className="alert alert-error">{error}</div>}
-      {notice && <div className="alert alert-success">{notice}</div>}
-
-      <div className="card">
-        <div className="card-header">
-          <h3 className="card-title">{editingId ? 'Edit WhatsApp Template' : 'Create WhatsApp Template'}</h3>
-          <button type="button" className="btn btn-secondary" onClick={handleSyncFromMeta}>
-            Sync Templates from Meta
-          </button>
+      <div className="page-intro">
+        <div>
+          <h2>Message Templates</h2>
+          <p>Author and preview structured WhatsApp templates before submitting for Meta approval.</p>
         </div>
+        {canApprove && (
+          <button type="button" className="btn btn-secondary" onClick={handleSyncFromMeta}>
+            Sync from Meta
+          </button>
+        )}
+      </div>
 
-        <form onSubmit={handleSubmit}>
-          <div className="form-grid">
+      {error && (
+        <div className="alert alert-error">
+          <IconAlert size={16} />
+          <span>{error}</span>
+        </div>
+      )}
+      {notice && (
+        <div className="alert alert-success">
+          <IconCheckCircle size={16} />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      <div className="grid-sidebar-split">
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">{editingId ? 'Edit Template' : 'Create Template'}</h3>
+              <p className="card-desc">
+                Header and body placeholders are numbered sequentially starting at <code>{'{{1}}'}</code>.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleSubmit}>
+            <div className="form-grid">
+              <div className="field">
+                <label>Template Name *</label>
+                <input
+                  className="input"
+                  required
+                  placeholder="appointment_reminder"
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                />
+                <span className="field-hint">Lowercase letters, numbers, and underscores only.</span>
+              </div>
+              <div className="field">
+                <label>Category</label>
+                <select
+                  className="select"
+                  value={form.category}
+                  onChange={(e) => setForm({ ...form, category: e.target.value })}
+                >
+                  <option value="UTILITY">Utility</option>
+                  <option value="MARKETING">Marketing</option>
+                  <option value="AUTHENTICATION">Authentication</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Language Code</label>
+                <input
+                  className="input"
+                  value={form.language_code}
+                  onChange={(e) => setForm({ ...form, language_code: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Approval Status</label>
+                <select
+                  className="select"
+                  value={form.approval_status}
+                  onChange={(e) => setForm({ ...form, approval_status: e.target.value })}
+                >
+                  <option value="DRAFT">Draft</option>
+                  <option value="PENDING">Pending</option>
+                  {canApprove && <option value="APPROVED">Approved</option>}
+                  {canApprove && <option value="REJECTED">Rejected</option>}
+                </select>
+              </div>
+            </div>
+
             <div className="field">
-              <label>Template Name (lowercase &amp; underscores) *</label>
+              <label>Header Text (Optional)</label>
               <input
                 className="input"
+                value={form.header_text}
+                onChange={(e) => setForm({ ...form, header_text: e.target.value })}
+                placeholder="City Hospital Reminder"
+              />
+            </div>
+
+            <div className="field">
+              <label>Body Text *</label>
+              <textarea
+                className="textarea"
+                rows={4}
                 required
-                placeholder="appointment_reminder"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                value={form.body_text}
+                onChange={(e) => setForm({ ...form, body_text: e.target.value })}
               />
             </div>
+
             <div className="field">
-              <label>Category</label>
-              <select
-                className="select"
-                value={form.category}
-                onChange={(e) => setForm({ ...form, category: e.target.value })}
-              >
-                <option value="UTILITY">UTILITY</option>
-                <option value="MARKETING">MARKETING</option>
-                <option value="AUTHENTICATION">AUTHENTICATION</option>
-              </select>
-            </div>
-            <div className="field">
-              <label>Language Code</label>
+              <label>Footer Text (Optional)</label>
               <input
                 className="input"
-                value={form.language_code}
-                onChange={(e) => setForm({ ...form, language_code: e.target.value })}
+                value={form.footer_text}
+                onChange={(e) => setForm({ ...form, footer_text: e.target.value })}
               />
             </div>
-            <div className="field">
-              <label>Approval Status</label>
-              <select
-                className="select"
-                value={form.approval_status}
-                onChange={(e) => setForm({ ...form, approval_status: e.target.value })}
-              >
-                <option value="APPROVED">APPROVED</option>
-                <option value="PENDING">PENDING</option>
-                <option value="DRAFT">DRAFT</option>
-                <option value="REJECTED">REJECTED</option>
-              </select>
+
+            <div className="row-actions">
+              <button type="submit" className="btn btn-primary">
+                {editingId ? 'Save Template' : 'Create Template'}
+              </button>
+              {editingId && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    setEditingId(null);
+                    setForm(EMPTY_TEMPLATE);
+                  }}
+                >
+                  Cancel Edit
+                </button>
+              )}
             </div>
-          </div>
+          </form>
+        </section>
 
-          <div className="field">
-            <label>Header Text (Optional)</label>
-            <input
-              className="input"
-              value={form.header_text}
-              onChange={(e) => setForm({ ...form, header_text: e.target.value })}
-              placeholder="City Hospital Reminder"
-            />
-          </div>
-
-          <div className="field">
-            <label>Body Text (use sequential placeholders like {'{{1}}'}, {'{{2}}'}) *</label>
-            <textarea
-              className="textarea"
-              rows={3}
-              required
-              value={form.body_text}
-              onChange={(e) => setForm({ ...form, body_text: e.target.value })}
-            />
-          </div>
-
-          <div className="field">
-            <label>Footer Text (Optional)</label>
-            <input
-              className="input"
-              value={form.footer_text}
-              onChange={(e) => setForm({ ...form, footer_text: e.target.value })}
-            />
-          </div>
-
-          <div className="row-actions">
-            <button type="submit" className="btn btn-primary">
-              {editingId ? 'Save Template' : 'Create Template'}
-            </button>
-            {editingId && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => {
-                  setEditingId(null);
-                  setForm(EMPTY_TEMPLATE);
-                }}
-              >
-                Cancel Edit
+        <aside className="card">
+          <div className="card-header" style={{ marginBottom: 12 }}>
+            <div>
+              <h3 className="card-title">
+                {previewResult ? `Preview: ${previewResult.name}` : 'WhatsApp Bubble Preview'}
+              </h3>
+              <p className="card-desc">
+                {previewResult
+                  ? 'Rendered using the sample values below.'
+                  : 'Select Preview on any saved template, or inspect your current draft.'}
+              </p>
+            </div>
+            {previewResult && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPreviewResult(null)}>
+                Reset
               </button>
             )}
           </div>
-        </form>
-      </div>
 
-      <div className="card">
-        <div className="card-header">
-          <h3 className="card-title">Saved Templates ({templates.length})</h3>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Category</th>
-                <th>Language</th>
-                <th>Vars</th>
-                <th>Status</th>
-                <th>Body</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {templates.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="muted">No templates created yet.</td>
-                </tr>
-              ) : (
-                templates.map((t) => (
-                  <tr key={t.id}>
-                    <td><strong>{t.name}</strong></td>
-                    <td>{t.category}</td>
-                    <td>{t.language_code}</td>
-                    <td>{t.variable_count}</td>
-                    <td><span className={statusBadge(t.approval_status)}>{t.approval_status}</span></td>
-                    <td style={{ maxWidth: 320 }}>{t.body_text}</td>
-                    <td>
-                      <div className="row-actions">
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => handlePreview(t)}>
-                          Preview
-                        </button>
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleEdit(t)}>
-                          Edit
-                        </button>
-                        <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDelete(t)}>
-                          Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {previewResult && (
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">Message Preview: {previewResult.name}</h3>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPreviewResult(null)}>
-              Close Preview
-            </button>
-          </div>
-          <div className="form-grid" style={{ marginBottom: 14 }}>
+          <div className="form-grid" style={{ marginBottom: 10 }}>
             <div className="field">
               <label>Sample {'{{1}}'}</label>
               <input
@@ -296,15 +284,84 @@ export default function TemplatesView() {
               />
             </div>
           </div>
+
           <div className="whatsapp-preview">
             <div className="whatsapp-bubble">
-              {previewResult.rendered.header && <div className="wa-header">{previewResult.rendered.header}</div>}
-              <div>{previewResult.rendered.body}</div>
-              {previewResult.rendered.footer && <div className="wa-footer">{previewResult.rendered.footer}</div>}
+              {(previewResult ? previewResult.rendered.header : form.header_text) && (
+                <div className="wa-header">
+                  {previewResult ? previewResult.rendered.header : form.header_text}
+                </div>
+              )}
+              <div>
+                {previewResult
+                  ? previewResult.rendered.body
+                  : form.body_text
+                      .replaceAll('{{1}}', sampleVars[1] || '{{1}}')
+                      .replaceAll('{{2}}', sampleVars[2] || '{{2}}')}
+              </div>
+              {(previewResult ? previewResult.rendered.footer : form.footer_text) && (
+                <div className="wa-footer">
+                  {previewResult ? previewResult.rendered.footer : form.footer_text}
+                </div>
+              )}
             </div>
           </div>
+        </aside>
+      </div>
+
+      <section className="card card-flush">
+        <div className="card-header">
+          <h3 className="card-title">Saved Templates ({templates.length})</h3>
         </div>
-      )}
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Category</th>
+                <th>Lang</th>
+                <th className="num">Vars</th>
+                <th>Status</th>
+                <th>Body</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {templates.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="table-empty">No templates saved yet.</td>
+                </tr>
+              ) : (
+                templates.map((t) => (
+                  <tr key={t.id}>
+                    <td><code>{t.name}</code></td>
+                    <td>{t.category}</td>
+                    <td>{t.language_code}</td>
+                    <td className="num">{t.variable_count}</td>
+                    <td><span className={statusBadge(t.approval_status)}>{t.approval_status}</span></td>
+                    <td style={{ maxWidth: 340, color: 'var(--text-secondary)' }}>{t.body_text}</td>
+                    <td>
+                      <div className="row-actions">
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => handlePreview(t)}>
+                          Preview
+                        </button>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleEdit(t)}>
+                          Edit
+                        </button>
+                        {canApprove && (
+                          <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDelete(t)}>
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }

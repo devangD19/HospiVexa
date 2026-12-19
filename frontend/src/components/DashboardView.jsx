@@ -1,5 +1,21 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
+import {
+  IconAlert,
+  IconChart,
+  IconFileText,
+  IconMessageCircle,
+  IconSend,
+  IconShield,
+  IconUsers,
+} from './Icons';
+
+function statusBadgeClass(status) {
+  if (status === 'completed') return 'badge badge-sage';
+  if (status === 'failed' || status === 'cancelled') return 'badge badge-terracotta';
+  if (status === 'scheduled' || status === 'running') return 'badge badge-slate';
+  return 'badge badge-neutral';
+}
 
 export default function DashboardView({ onNavigate }) {
   const [health, setHealth] = useState(null);
@@ -19,7 +35,7 @@ export default function DashboardView({ onNavigate }) {
           api.getPatients({ limit: 1 }),
           api.getPatients({ consent_status: 'opted_out', limit: 1 }),
           api.getTemplates(),
-          api.getCampaigns({ limit: 5 }),
+          api.getCampaigns({ limit: 6 }),
         ]);
         setHealth(h);
         setWaStatus(wa);
@@ -36,105 +52,185 @@ export default function DashboardView({ onNavigate }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {error && <div className="alert alert-error">{error}</div>}
+      <div className="page-intro">
+        <div>
+          <h2>Communication Overview</h2>
+          <p>Current contact directory, template library, and recent WhatsApp campaign activity.</p>
+        </div>
+        <div className="row-actions">
+          <button type="button" className="btn btn-secondary" onClick={() => onNavigate('patients')}>
+            Import Contacts
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => onNavigate('campaigns')}>
+            <IconSend size={14} />
+            New Campaign
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="alert alert-error">
+          <IconAlert size={16} />
+          <span>{error}</span>
+        </div>
+      )}
 
       {waStatus && !waStatus.configured && (
         <div className="alert alert-warning">
-          <strong>Meta WhatsApp Cloud API is not yet configured.</strong> Contacts, templates, and
-          campaign drafting work locally, and live sending activates once{' '}
-          <code>WHATSAPP_PHONE_NUMBER_ID</code> and <code>WHATSAPP_ACCESS_TOKEN</code> are set in{' '}
-          <code>backend/.env</code>.
+          <IconAlert size={16} />
+          <div>
+            <strong>Meta WhatsApp Cloud API credentials pending.</strong> Contacts, templates, and
+            campaign drafts are ready locally. Live dispatch activates once{' '}
+            <code>WHATSAPP_PHONE_NUMBER_ID</code>, <code>WHATSAPP_ACCESS_TOKEN</code>, and{' '}
+            <code>WHATSAPP_APP_SECRET</code> are configured in <code>backend/.env</code>.
+          </div>
         </div>
       )}
 
       <div className="kpi-grid">
         <div className="kpi-card">
-          <div className="kpi-label">Patient Contacts</div>
+          <div className="kpi-top">
+            <span className="kpi-label">Patient Contacts</span>
+            <span className="kpi-icon"><IconUsers size={16} /></span>
+          </div>
           <div className="kpi-value">{patientTotal}</div>
-          <div className="kpi-sub">{optedOutTotal} opted out</div>
+          <div className="kpi-meta tabular">{optedOutTotal} opted out</div>
         </div>
+
         <div className="kpi-card">
-          <div className="kpi-label">WhatsApp Templates</div>
+          <div className="kpi-top">
+            <span className="kpi-label">Message Templates</span>
+            <span className="kpi-icon"><IconFileText size={16} /></span>
+          </div>
           <div className="kpi-value">{templateTotal}</div>
-          <div className="kpi-sub">Approved &amp; draft templates</div>
+          <div className="kpi-meta">Approved, pending &amp; draft</div>
         </div>
+
         <div className="kpi-card">
-          <div className="kpi-label">Recent Campaigns</div>
+          <div className="kpi-top">
+            <span className="kpi-label">Recent Campaigns</span>
+            <span className="kpi-icon"><IconSend size={16} /></span>
+          </div>
           <div className="kpi-value">{campaigns.length}</div>
-          <div className="kpi-sub">Latest tracked drives</div>
+          <div className="kpi-meta">Latest tracked outreach</div>
         </div>
+
         <div className="kpi-card">
-          <div className="kpi-label">System Health</div>
-          <div className="kpi-value" style={{ fontSize: 20, paddingTop: 6 }}>
-            {health?.database === 'connected' ? 'MySQL Connected' : 'Checking...'}
+          <div className="kpi-top">
+            <span className="kpi-label">Platform Status</span>
+            <span className="kpi-icon"><IconShield size={16} /></span>
           </div>
-          <div className="kpi-sub">
-            WhatsApp API: {waStatus?.configured ? 'Ready' : 'Pending credentials'}
+          <div className="kpi-value kpi-value-sm">
+            {health?.database === 'connected' ? 'Database Connected' : 'Checking…'}
+          </div>
+          <div className="kpi-meta">
+            Cloud API: {waStatus?.configured ? 'Ready' : 'Awaiting credentials'}
           </div>
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-header">
-          <h3 className="card-title">Quick Actions</h3>
-        </div>
-        <div className="row-actions">
-          <button type="button" className="btn btn-primary" onClick={() => onNavigate('patients')}>
-            Manage &amp; Import Contacts
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={() => onNavigate('templates')}>
-            Create WhatsApp Template
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={() => onNavigate('campaigns')}>
-            Launch Campaign
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={() => onNavigate('analytics')}>
-            View Analytics
-          </button>
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="card-header">
-          <h3 className="card-title">Recent Campaigns</h3>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('campaigns')}>
-            View All
-          </button>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Campaign</th>
-                <th>Template</th>
-                <th>Status</th>
-                <th>Recipients</th>
-                <th>Sent</th>
-                <th>Delivered</th>
-                <th>Read</th>
-              </tr>
-            </thead>
-            <tbody>
-              {campaigns.length === 0 ? (
+      <div className="grid-sidebar-split">
+        <section className="card card-flush">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">Recent Campaigns</h3>
+              <p className="card-desc">Delivery status across your latest outreach schedules.</p>
+            </div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('campaigns')}>
+              View All
+            </button>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
                 <tr>
-                  <td colSpan={7} className="muted">No campaigns created yet.</td>
+                  <th>Campaign</th>
+                  <th>Template</th>
+                  <th>Status</th>
+                  <th className="num">Recipients</th>
+                  <th className="num">Sent</th>
+                  <th className="num">Delivered</th>
+                  <th className="num">Read</th>
                 </tr>
-              ) : (
-                campaigns.map((c) => (
-                  <tr key={c.id}>
-                    <td><strong>{c.name}</strong></td>
-                    <td>{c.template_name}</td>
-                    <td><span className="badge badge-info">{c.status}</span></td>
-                    <td>{c.total_recipients}</td>
-                    <td>{c.sent_count}</td>
-                    <td>{c.delivered_count}</td>
-                    <td>{c.read_count}</td>
+              </thead>
+              <tbody>
+                {campaigns.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="table-empty">
+                      No campaigns created yet. Create an approved template to schedule your first outreach.
+                    </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ) : (
+                  campaigns.map((c) => (
+                    <tr key={c.id}>
+                      <td className="cell-primary">{c.name}</td>
+                      <td><code>{c.template_name}</code></td>
+                      <td><span className={statusBadgeClass(c.status)}>{c.status}</span></td>
+                      <td className="num">{c.total_recipients}</td>
+                      <td className="num">{c.sent_count}</td>
+                      <td className="num">{c.delivered_count}</td>
+                      <td className="num">{c.read_count}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <aside style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="card">
+            <div className="card-header" style={{ marginBottom: 12 }}>
+              <h3 className="card-title">Quick Workflows</h3>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ justifyContent: 'flex-start' }}
+                onClick={() => onNavigate('patients')}
+              >
+                <IconUsers size={15} />
+                Manage &amp; Import Patient Contacts
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ justifyContent: 'flex-start' }}
+                onClick={() => onNavigate('templates')}
+              >
+                <IconFileText size={15} />
+                Author Message Template
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ justifyContent: 'flex-start' }}
+                onClick={() => onNavigate('analytics')}
+              >
+                <IconChart size={15} />
+                Review Delivery Analytics
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ justifyContent: 'flex-start' }}
+                onClick={() => onNavigate('hospibot')}
+              >
+                <IconMessageCircle size={15} />
+                Preview HospiBot Assistant
+              </button>
+            </div>
+          </div>
+
+          <div className="card card-subtle">
+            <h3 className="card-title" style={{ marginBottom: 6 }}>Compliance Reminder</h3>
+            <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
+              Only <strong>opted-in</strong> patients receive campaign messages. Newly created and
+              imported contacts default to <code>pending</code> until explicit consent is recorded.
+            </p>
+          </div>
+        </aside>
       </div>
     </div>
   );

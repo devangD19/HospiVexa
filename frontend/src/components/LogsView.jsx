@@ -1,5 +1,19 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
+import { IconAlert } from './Icons';
+
+function directionBadge(dir) {
+  if (dir === 'outbound') return 'badge badge-slate';
+  if (dir === 'inbound') return 'badge badge-sage';
+  return 'badge badge-neutral';
+}
+
+function statusBadge(status) {
+  if (status === 'read' || status === 'delivered' || status === 'received') return 'badge badge-sage';
+  if (status === 'failed') return 'badge badge-terracotta';
+  if (status === 'sent') return 'badge badge-slate';
+  return 'badge badge-neutral';
+}
 
 export default function LogsView() {
   const [logs, setLogs] = useState([]);
@@ -21,15 +35,16 @@ export default function LogsView() {
   }, [direction]);
 
   return (
-    <div className="card">
-      <div className="card-header">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div className="page-intro">
         <div>
-          <h3 className="card-title">Message Delivery &amp; Webhook Audit Logs</h3>
-          <div className="muted">Tracks outbound sends, Meta status callbacks, and inbound STOP/START replies.</div>
+          <h2>Delivery Logs</h2>
+          <p>Audit outbound send attempts, Meta delivery status webhooks, and inbound STOP/START replies.</p>
         </div>
         <div className="toolbar">
           <select
             className="select"
+            style={{ width: 185 }}
             value={direction}
             onChange={(e) => setDirection(e.target.value)}
           >
@@ -44,42 +59,65 @@ export default function LogsView() {
         </div>
       </div>
 
-      {error && <div className="alert alert-error" style={{ marginBottom: 12 }}>{error}</div>}
+      {error && (
+        <div className="alert alert-error">
+          <IconAlert size={16} />
+          <span>{error}</span>
+        </div>
+      )}
 
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Direction</th>
-              <th>Event</th>
-              <th>Campaign</th>
-              <th>Patient</th>
-              <th>Status</th>
-              <th>Message ID</th>
-            </tr>
-          </thead>
-          <tbody>
-            {logs.length === 0 ? (
+      <section className="card card-flush">
+        <div className="card-header">
+          <h3 className="card-title">Message &amp; Webhook Events ({logs.length})</h3>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
               <tr>
-                <td colSpan={7} className="muted">No message logs recorded yet.</td>
+                <th>Timestamp</th>
+                <th>Direction</th>
+                <th>Event</th>
+                <th>Campaign</th>
+                <th>Patient</th>
+                <th>Status</th>
+                <th>Message ID</th>
               </tr>
-            ) : (
-              logs.map((log) => (
-                <tr key={log.id}>
-                  <td style={{ fontSize: 12 }}>{String(log.created_at)}</td>
-                  <td><span className="badge badge-neutral">{log.direction}</span></td>
-                  <td>{log.event_type}</td>
-                  <td>{log.campaign_name || '—'}</td>
-                  <td>{log.patient_name ? `${log.patient_name} (${log.patient_phone})` : '—'}</td>
-                  <td><span className="badge badge-info">{log.status || '—'}</span></td>
-                  <td style={{ fontSize: 12 }}>{log.whatsapp_message_id || '—'}</td>
+            </thead>
+            <tbody>
+              {logs.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="table-empty">
+                    No message delivery or webhook events recorded yet.
+                  </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+              ) : (
+                logs.map((log) => (
+                  <tr key={log.id}>
+                    <td className="muted tabular" style={{ whiteSpace: 'nowrap' }}>
+                      {String(log.created_at)}
+                    </td>
+                    <td><span className={directionBadge(log.direction)}>{log.direction}</span></td>
+                    <td><code>{log.event_type}</code></td>
+                    <td>{log.campaign_name || '—'}</td>
+                    <td>
+                      {log.patient_name ? (
+                        <div>
+                          <div className="cell-primary" style={{ fontWeight: 500 }}>{log.patient_name}</div>
+                          <div className="cell-secondary tabular">{log.patient_phone}</div>
+                        </div>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td><span className={statusBadge(log.status)}>{log.status || '—'}</span></td>
+                    <td><code style={{ fontSize: 11 }}>{log.whatsapp_message_id || '—'}</code></td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }

@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
+import { IconAlert, IconCheckCircle } from './Icons';
 
-export default function CampaignsView() {
+function statusBadge(status) {
+  if (status === 'completed' || status === 'delivered' || status === 'read') return 'badge badge-sage';
+  if (status === 'failed' || status === 'cancelled' || status === 'skipped_opt_out') return 'badge badge-terracotta';
+  if (status === 'scheduled' || status === 'running' || status === 'sent') return 'badge badge-slate';
+  return 'badge badge-neutral';
+}
+
+export default function CampaignsView({ admin }) {
   const [campaigns, setCampaigns] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -19,6 +27,8 @@ export default function CampaignsView() {
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const canDispatch = admin?.role === 'super_admin' || admin?.role === 'admin';
+
   async function loadAll() {
     setError('');
     try {
@@ -31,7 +41,8 @@ export default function CampaignsView() {
       const tpls = tData.templates || [];
       setTemplates(tpls);
       if (!templateId && tpls.length > 0) {
-        setTemplateId(String(tpls[0].id));
+        const preferred = tpls.find((t) => t.approval_status === 'APPROVED') || tpls[0];
+        setTemplateId(String(preferred.id));
       }
       setDepartments(pData.departments || []);
     } catch (err) {
@@ -51,13 +62,14 @@ export default function CampaignsView() {
     setNotice('');
     setLoading(true);
     try {
+      const isoSchedule = scheduledAt ? new Date(scheduledAt).toISOString() : null;
       const res = await api.createCampaign({
         name,
         description,
         template_id: Number(templateId),
         target_department: targetDepartment || 'ALL',
         target_tag: targetTag,
-        scheduled_at: scheduledAt || null,
+        scheduled_at: isoSchedule,
         template_variables: varMap,
       });
       setNotice(`Campaign "${res.campaign.name}" created (${res.campaign.status}).`);
@@ -84,6 +96,7 @@ export default function CampaignsView() {
   }
 
   async function handleSend(id) {
+    if (!window.confirm('Dispatch this campaign to all opted-in pending recipients now?')) return;
     setError('');
     setNotice('');
     try {
@@ -133,29 +146,44 @@ export default function CampaignsView() {
     }
   }
 
-  function statusBadge(status) {
-    if (status === 'completed' || status === 'delivered' || status === 'read') return 'badge badge-success';
-    if (status === 'failed' || status === 'cancelled' || status === 'skipped_opt_out') return 'badge badge-danger';
-    if (status === 'scheduled' || status === 'running' || status === 'sent') return 'badge badge-info';
-    return 'badge badge-neutral';
-  }
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {error && <div className="alert alert-error">{error}</div>}
-      {notice && <div className="alert alert-success">{notice}</div>}
-
-      <div className="card">
-        <div className="card-header">
-          <h3 className="card-title">Create New WhatsApp Campaign</h3>
+      <div className="page-intro">
+        <div>
+          <h2>Campaigns</h2>
+          <p>Target opted-in patient audiences using approved WhatsApp message templates.</p>
+        </div>
+        {canDispatch && (
           <button type="button" className="btn btn-secondary" onClick={handleRunScheduled}>
-            Run Due Scheduled Campaigns
+            Process Due Scheduled
           </button>
+        )}
+      </div>
+
+      {error && (
+        <div className="alert alert-error">
+          <IconAlert size={16} />
+          <span>{error}</span>
+        </div>
+      )}
+      {notice && (
+        <div className="alert alert-success">
+          <IconCheckCircle size={16} />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">Create New Campaign</h3>
+            <p className="card-desc">Scheduled times are converted to UTC automatically before storage.</p>
+          </div>
         </div>
 
         {templates.length === 0 ? (
           <div className="alert alert-info">
-            Create at least one WhatsApp template in the Templates tab before creating a campaign.
+            Create and approve at least one template in Message Templates before creating a campaign.
           </div>
         ) : (
           <form onSubmit={handleCreate}>
@@ -193,9 +221,7 @@ export default function CampaignsView() {
                 >
                   <option value="">All Departments</option>
                   {departments.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
+                    <option key={d} value={d}>{d}</option>
                   ))}
                 </select>
               </div>
@@ -209,7 +235,7 @@ export default function CampaignsView() {
                 />
               </div>
               <div className="field">
-                <label>Schedule Date/Time (Optional)</label>
+                <label>Schedule Date &amp; Time (Optional)</label>
                 <input
                   className="input"
                   type="datetime-local"
@@ -221,27 +247,37 @@ export default function CampaignsView() {
                 <label>Description</label>
                 <input
                   className="input"
-                  placeholder="Short campaign summary"
+                  placeholder="Short internal summary"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                 />
               </div>
             </div>
 
+            {chosenTemplate && chosenTemplate.approval_status !== 'APPROVED' && (
+              <div className="alert alert-warning" style={{ marginBottom: 14 }}>
+                <IconAlert size={16} />
+                <span>
+                  Selected template is currently <strong>{chosenTemplate.approval_status}</strong>. Only{' '}
+                  <strong>APPROVED</strong> templates can be used in campaigns.
+                </span>
+              </div>
+            )}
+
             {chosenTemplate && chosenTemplate.variable_count > 0 && (
-              <div className="card" style={{ background: '#f8fafc', marginBottom: 14 }}>
-                <div style={{ fontWeight: 600, marginBottom: 8 }}>
+              <div className="card-subtle" style={{ marginBottom: 14 }}>
+                <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 4 }}>
                   Template Variable Mapping ({chosenTemplate.variable_count} placeholder(s))
                 </div>
-                <div className="muted" style={{ marginBottom: 10 }}>
-                  Use dynamic tokens like <code>{'{{patient.full_name}}'}</code>,{' '}
-                  <code>{'{{patient.department}}'}</code>, or enter fixed text.
+                <div className="muted" style={{ marginBottom: 12 }}>
+                  Available tokens: <code>{'{{patient.full_name}}'}</code>,{' '}
+                  <code>{'{{patient.department}}'}</code>, <code>{'{{patient.patient_code}}'}</code>, or static text.
                 </div>
                 <div className="form-grid">
                   {Array.from({ length: chosenTemplate.variable_count }, (_, idx) => {
                     const key = String(idx + 1);
                     return (
-                      <div className="field" key={key}>
+                      <div className="field" key={key} style={{ marginBottom: 0 }}>
                         <label>Variable {`{{${key}}}`}</label>
                         <input
                           className="input"
@@ -257,13 +293,13 @@ export default function CampaignsView() {
             )}
 
             <button type="submit" className="btn btn-primary" disabled={loading}>
-              {loading ? 'Creating...' : scheduledAt ? 'Schedule Campaign' : 'Save as Draft'}
+              {loading ? 'Creating…' : scheduledAt ? 'Schedule Campaign' : 'Save Draft Campaign'}
             </button>
           </form>
         )}
-      </div>
+      </section>
 
-      <div className="card">
+      <section className="card card-flush">
         <div className="card-header">
           <h3 className="card-title">Campaign History ({campaigns.length})</h3>
         </div>
@@ -274,46 +310,51 @@ export default function CampaignsView() {
                 <th>Campaign</th>
                 <th>Template</th>
                 <th>Status</th>
-                <th>Scheduled At</th>
-                <th>Counts (Total / Sent / Deliv / Read / Fail)</th>
+                <th>Scheduled (UTC)</th>
+                <th className="num">Total</th>
+                <th className="num">Sent</th>
+                <th className="num">Deliv.</th>
+                <th className="num">Read</th>
+                <th className="num">Fail</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {campaigns.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="muted">No campaigns yet.</td>
+                  <td colSpan={10} className="table-empty">No campaigns created yet.</td>
                 </tr>
               ) : (
                 campaigns.map((c) => (
                   <tr key={c.id}>
                     <td>
-                      <strong>{c.name}</strong>
-                      {c.target_department && <div className="muted">Dept: {c.target_department}</div>}
+                      <div className="cell-primary">{c.name}</div>
+                      {c.target_department && <div className="cell-secondary">Dept: {c.target_department}</div>}
                     </td>
-                    <td>{c.template_name}</td>
+                    <td><code>{c.template_name}</code></td>
                     <td><span className={statusBadge(c.status)}>{c.status}</span></td>
-                    <td>{c.scheduled_at ? String(c.scheduled_at) : 'Immediate'}</td>
-                    <td>
-                      {c.total_recipients} / {c.sent_count} / {c.delivered_count} / {c.read_count} /{' '}
-                      {c.failed_count}
-                    </td>
+                    <td className="muted tabular">{c.scheduled_at ? String(c.scheduled_at) : 'Immediate'}</td>
+                    <td className="num">{c.total_recipients}</td>
+                    <td className="num">{c.sent_count}</td>
+                    <td className="num">{c.delivered_count}</td>
+                    <td className="num">{c.read_count}</td>
+                    <td className="num">{c.failed_count}</td>
                     <td>
                       <div className="row-actions">
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleInspect(c.id)}>
                           Details
                         </button>
-                        {(c.status === 'draft' || c.status === 'scheduled') && (
+                        {canDispatch && (c.status === 'draft' || c.status === 'scheduled') && (
                           <button type="button" className="btn btn-primary btn-sm" onClick={() => handleSend(c.id)}>
-                            Send Now
+                            Send
                           </button>
                         )}
-                        {(c.status === 'draft' || c.status === 'scheduled') && (
+                        {canDispatch && (c.status === 'draft' || c.status === 'scheduled') && (
                           <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleCancel(c.id)}>
                             Cancel
                           </button>
                         )}
-                        {(c.status === 'draft' || c.status === 'cancelled') && (
+                        {canDispatch && (c.status === 'draft' || c.status === 'cancelled') && (
                           <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDelete(c.id)}>
                             Delete
                           </button>
@@ -326,14 +367,14 @@ export default function CampaignsView() {
             </tbody>
           </table>
         </div>
-      </div>
+      </section>
 
       {selectedCampaign && (
-        <div className="card">
+        <section className="card card-flush">
           <div className="card-header">
             <div>
-              <h3 className="card-title">Campaign Recipients: {selectedCampaign.name}</h3>
-              <div className="muted">Status: {selectedCampaign.status}</div>
+              <h3 className="card-title">Recipients: {selectedCampaign.name}</h3>
+              <p className="card-desc">Status: {selectedCampaign.status}</p>
             </div>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedCampaign(null)}>
               Close
@@ -346,24 +387,24 @@ export default function CampaignsView() {
                   <th>Patient</th>
                   <th>Phone</th>
                   <th>Delivery Status</th>
-                  <th>WhatsApp Message ID</th>
-                  <th>Error / Note</th>
+                  <th>Message ID</th>
+                  <th>Note / Error</th>
                 </tr>
               </thead>
               <tbody>
                 {(selectedCampaign.recipients || []).map((rec) => (
                   <tr key={rec.id}>
-                    <td>{rec.patient_name}</td>
-                    <td>{rec.phone_number}</td>
+                    <td className="cell-primary">{rec.patient_name}</td>
+                    <td className="tabular">{rec.phone_number}</td>
                     <td><span className={statusBadge(rec.delivery_status)}>{rec.delivery_status}</span></td>
-                    <td style={{ fontSize: 12 }}>{rec.whatsapp_message_id || '—'}</td>
-                    <td style={{ fontSize: 12 }}>{rec.error_message || '—'}</td>
+                    <td><code style={{ fontSize: 11 }}>{rec.whatsapp_message_id || '—'}</code></td>
+                    <td className="muted">{rec.error_message || '—'}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </div>
+        </section>
       )}
     </div>
   );
