@@ -1,11 +1,23 @@
 import hashlib
 import hmac
+import logging
+import time
+from flask import current_app, has_app_context
 import requests
 
 from config.settings import Config
 from database.db import db_cursor
 from services.errors import APIError
-from services.template_service import extract_variable_count
+from services.template_service import extract_template_variable_counts
+
+logger = logging.getLogger(__name__)
+_RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+
+
+def _cfg(name, default=None):
+    if has_app_context() and name in current_app.config:
+        return current_app.config[name]
+    return getattr(Config, name, default)
 
 
 def format_whatsapp_recipient(phone_number):
@@ -13,9 +25,26 @@ def format_whatsapp_recipient(phone_number):
     return (phone_number or "").strip().lstrip("+")
 
 
-def build_template_payload(to_phone, template_name, language_code, body_parameters=None):
-    """Build an official Meta WhatsApp Business Cloud API template message payload."""
+def build_template_payload(
+    to_phone,
+    template_name,
+    language_code,
+    body_parameters=None,
+    header_parameters=None,
+):
+    """Build an official Meta WhatsApp Business Cloud API template message payload.
+
+    Supports both header text parameters and body text parameters per Meta Cloud API spec.
+    """
     components = []
+    if header_parameters:
+        components.append({
+            "type": "header",
+            "parameters": [
+                {"type": "text", "text": str(value)}
+                for value in header_parameters
+            ],
+        })
     if body_parameters:
         components.append({
             "type": "body",
@@ -41,19 +70,42 @@ def build_template_payload(to_phone, template_name, language_code, body_paramete
     }
 
 
-def send_template_message(to_phone, template_name, language_code, body_parameters=None):
-    """Send a template message via Meta WhatsApp Cloud API and return structured result."""
+def send_template_message(
+    to_phone,
+    template_name,
+    language_code,
+    body_parameters=None,
+    header_parameters=None,
+    max_retries=None,
+    backoff_seconds=None,
+):
+    """Send a template message via Meta WhatsApp Cloud API with safe retries on transient errors."""
     payload = build_template_payload(
         to_phone=to_phone,
         template_name=template_name,
         language_code=language_code,
         body_parameters=body_parameters,
+        header_parameters=header_parameters,
     )
 
-    if not Config.is_whatsapp_configured():
+    phone_number_id = _cfg("WHATSAPP_PHONE_NUMBER_ID", "")
+    access_token = _cfg("WHATSAPP_ACCESS_TOKEN", "")
+    api_version = _cfg("WHATSAPP_API_VERSION", "v21.0")
+    timeout = int(_cfg("WHATSAPP_API_TIMEOUT_SECONDS", 15))
+    retries = int(
+        _cfg("CAMPAIGN_DISPATCH_MAX_RETRIES", 2) if max_retries is None else max_retries
+    )
+    backoff = float(
+        _cfg("CAMPAIGN_DISPATCH_BACKOFF_SECONDS", 0.5)
+        if backoff_seconds is None
+        else backoff_seconds
+    )
+
+    if not phone_number_id or not access_token:
         return {
             "success": False,
             "configured": False,
+            "attempts": 0,
             "message_id": None,
             "error_code": "WHATSAPP_NOT_CONFIGURED",
             "error_message": (
@@ -63,67 +115,86 @@ def send_template_message(to_phone, template_name, language_code, body_parameter
             "payload": payload,
         }
 
-    url = (
-        f"https://graph.facebook.com/{Config.WHATSAPP_API_VERSION}/"
-        f"{Config.WHATSAPP_PHONE_NUMBER_ID}/messages"
-    )
+    url = f"https://graph.facebook.com/{api_version}/{phone_number_id}/messages"
     headers = {
-        "Authorization": f"Bearer {Config.WHATSAPP_ACCESS_TOKEN}",
+        "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json",
     }
 
-    try:
-        response = requests.post(url, json=payload, headers=headers, timeout=15)
-        resp_data = response.json() if response.content else {}
-    except requests.RequestException as exc:
-        return {
-            "success": False,
-            "configured": True,
-            "message_id": None,
-            "error_code": "NETWORK_ERROR",
-            "error_message": f"Failed to reach Meta WhatsApp Cloud API: {exc}",
-            "payload": payload,
-        }
+    last_error = None
+    attempts = 0
+    for attempt in range(retries + 1):
+        attempts = attempt + 1
+        try:
+            response = requests.post(url, json=payload, headers=headers, timeout=timeout)
+            resp_data = response.json() if response.content else {}
+        except requests.RequestException as exc:
+            last_error = ("NETWORK_ERROR", f"Failed to reach Meta WhatsApp Cloud API: {exc}", {})
+            if attempt < retries:
+                time.sleep(backoff * (2 ** attempt))
+                continue
+            return {
+                "success": False,
+                "configured": True,
+                "attempts": attempts,
+                "message_id": None,
+                "error_code": last_error[0],
+                "error_message": last_error[1],
+                "payload": payload,
+            }
 
-    if response.status_code in (200, 201) and resp_data.get("messages"):
-        return {
-            "success": True,
-            "configured": True,
-            "message_id": resp_data["messages"][0].get("id"),
-            "error_code": None,
-            "error_message": None,
-            "payload": payload,
-            "response": resp_data,
-        }
+        if response.status_code in (200, 201) and resp_data.get("messages"):
+            return {
+                "success": True,
+                "configured": True,
+                "attempts": attempts,
+                "message_id": resp_data["messages"][0].get("id"),
+                "error_code": None,
+                "error_message": None,
+                "payload": payload,
+                "response": resp_data,
+            }
 
-    error_info = resp_data.get("error", {})
+        error_info = resp_data.get("error", {})
+        err_code = str(error_info.get("code") or response.status_code)
+        err_msg = error_info.get("message") or f"Meta API returned HTTP {response.status_code}"
+        last_error = (err_code, err_msg, resp_data)
+
+        if response.status_code in _RETRYABLE_STATUS_CODES and attempt < retries:
+            time.sleep(backoff * (2 ** attempt))
+            continue
+        break
+
     return {
         "success": False,
         "configured": True,
+        "attempts": attempts,
         "message_id": None,
-        "error_code": str(error_info.get("code") or response.status_code),
-        "error_message": error_info.get("message") or f"Meta API returned HTTP {response.status_code}",
+        "error_code": last_error[0],
+        "error_message": last_error[1],
         "payload": payload,
-        "response": resp_data,
+        "response": last_error[2],
     }
 
 
 def sync_templates_from_meta(admin_id):
     """Fetch approved/pending templates from Meta WABA API and upsert locally."""
-    if not Config.WHATSAPP_BUSINESS_ACCOUNT_ID or not Config.WHATSAPP_ACCESS_TOKEN:
+    waba_id = _cfg("WHATSAPP_BUSINESS_ACCOUNT_ID", "")
+    access_token = _cfg("WHATSAPP_ACCESS_TOKEN", "")
+    api_version = _cfg("WHATSAPP_API_VERSION", "v21.0")
+    timeout = int(_cfg("WHATSAPP_API_TIMEOUT_SECONDS", 15))
+
+    if not waba_id or not access_token:
         raise APIError(
             "WHATSAPP_BUSINESS_ACCOUNT_ID and WHATSAPP_ACCESS_TOKEN must be configured in backend/.env to sync templates from Meta.",
             400,
         )
 
-    url = (
-        f"https://graph.facebook.com/{Config.WHATSAPP_API_VERSION}/"
-        f"{Config.WHATSAPP_BUSINESS_ACCOUNT_ID}/message_templates"
-    )
-    headers = {"Authorization": f"Bearer {Config.WHATSAPP_ACCESS_TOKEN}"}
+    url = f"https://graph.facebook.com/{api_version}/{waba_id}/message_templates"
+    headers = {"Authorization": f"Bearer {access_token}"}
 
     try:
-        response = requests.get(url, headers=headers, params={"limit": 100}, timeout=15)
+        response = requests.get(url, headers=headers, params={"limit": 100}, timeout=timeout)
         data = response.json() if response.content else {}
     except requests.RequestException as exc:
         raise APIError(f"Failed to contact Meta Graph API: {exc}", 502) from exc
@@ -157,22 +228,27 @@ def sync_templates_from_meta(admin_id):
                 continue
 
             try:
-                variable_count = extract_variable_count(body_text, header_text)
+                header_var_count, body_var_count, variable_count = extract_template_variable_counts(
+                    body_text, header_text
+                )
             except APIError:
-                variable_count = 0
+                header_var_count, body_var_count, variable_count = 0, 0, 0
 
             cur.execute(
                 """
                 INSERT INTO whatsapp_templates
                     (name, category, language_code, header_text, body_text, footer_text,
-                     variable_count, meta_template_id, approval_status, created_by)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     variable_count, header_variable_count, body_variable_count,
+                     meta_template_id, approval_status, created_by)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON DUPLICATE KEY UPDATE
                     category = VALUES(category),
                     header_text = VALUES(header_text),
                     body_text = VALUES(body_text),
                     footer_text = VALUES(footer_text),
                     variable_count = VALUES(variable_count),
+                    header_variable_count = VALUES(header_variable_count),
+                    body_variable_count = VALUES(body_variable_count),
                     meta_template_id = VALUES(meta_template_id),
                     approval_status = VALUES(approval_status)
                 """,
@@ -184,6 +260,8 @@ def sync_templates_from_meta(admin_id):
                     body_text,
                     footer_text,
                     variable_count,
+                    header_var_count,
+                    body_var_count,
                     meta_id,
                     status if status in {"APPROVED", "PENDING", "REJECTED", "DRAFT"} else "PENDING",
                     admin_id,
@@ -195,14 +273,27 @@ def sync_templates_from_meta(admin_id):
 
 
 def verify_webhook_signature(raw_body, signature_header):
-    """Verify Meta X-Hub-Signature-256 header when WHATSAPP_APP_SECRET is set."""
-    if not Config.WHATSAPP_APP_SECRET:
-        return True
+    """Verify Meta X-Hub-Signature-256 header strictly (fail-closed by default).
+
+    When WHATSAPP_APP_SECRET is unset, requests are REJECTED unless
+    ALLOW_UNSIGNED_WEBHOOKS=true AND the app is NOT running in production.
+    """
+    app_secret = str(_cfg("WHATSAPP_APP_SECRET", "") or "").strip()
+    allow_unsigned = bool(_cfg("ALLOW_UNSIGNED_WEBHOOKS", False))
+    app_cfg = current_app.config if has_app_context() else {}
+    is_prod = Config.is_production(app_cfg)
+
+    if not app_secret:
+        if allow_unsigned and not is_prod:
+            logger.warning("Accepting unsigned webhook because ALLOW_UNSIGNED_WEBHOOKS=true in non-production.")
+            return True
+        return False
+
     if not signature_header or not signature_header.startswith("sha256="):
         return False
 
     expected_sig = "sha256=" + hmac.new(
-        Config.WHATSAPP_APP_SECRET.encode("utf-8"),
+        app_secret.encode("utf-8"),
         raw_body,
         hashlib.sha256,
     ).hexdigest()

@@ -20,19 +20,36 @@ def validate_template_name(name):
     return clean
 
 
-def extract_variable_count(body_text, header_text=None):
-    """Validate {{1}}, {{2}}, ... placeholders and return highest variable index."""
-    combined = f"{header_text or ''}\n{body_text or ''}"
-    indices = sorted({int(match) for match in PLACEHOLDER_REGEX.findall(combined)})
+def _validate_sequential(indices, label):
     if not indices:
         return 0
     expected = list(range(1, max(indices) + 1))
     if indices != expected:
         raise APIError(
-            f"Template placeholders must be sequential starting at {{{{1}}}} (found: {indices}).",
+            f"Template {label} placeholders must be sequential starting at {{{{1}}}} (found: {indices}).",
             400,
         )
     return max(indices)
+
+
+def extract_template_variable_counts(body_text, header_text=None):
+    """Validate header and body {{1}}, {{2}}, ... placeholders separately per Meta rules.
+
+    Returns (header_variable_count, body_variable_count, total_variable_count).
+    Meta Cloud API numbers header and body variables independently starting at {{1}}.
+    """
+    header_indices = sorted({int(m) for m in PLACEHOLDER_REGEX.findall(header_text or "")})
+    body_indices = sorted({int(m) for m in PLACEHOLDER_REGEX.findall(body_text or "")})
+
+    header_count = _validate_sequential(header_indices, "header")
+    body_count = _validate_sequential(body_indices, "body")
+    return header_count, body_count, header_count + body_count
+
+
+def extract_variable_count(body_text, header_text=None):
+    """Backward-compatible helper returning total template placeholder count."""
+    _, _, total = extract_template_variable_counts(body_text, header_text)
+    return total
 
 
 def render_template_text(text, variables):
@@ -82,8 +99,8 @@ def list_templates(search=None, category=None, approval_status=None):
         cur.execute(
             f"""
             SELECT id, name, category, language_code, header_text, body_text,
-                   footer_text, variable_count, meta_template_id, approval_status,
-                   created_by, created_at, updated_at
+                   footer_text, variable_count, header_variable_count, body_variable_count,
+                   meta_template_id, approval_status, created_by, created_at, updated_at
             FROM whatsapp_templates
             {where_sql}
             ORDER BY id DESC
@@ -103,8 +120,8 @@ def get_template_by_id(template_id):
     return tpl
 
 
-def create_template(data, admin_id):
-    """Create a WhatsApp message template."""
+def create_template(data, admin_id, actor_role="admin"):
+    """Create a WhatsApp message template (defaults to DRAFT)."""
     name = validate_template_name(data.get("name"))
     category = (data.get("category") or "UTILITY").strip().upper()
     if category not in ALLOWED_CATEGORIES:
@@ -121,8 +138,12 @@ def create_template(data, admin_id):
     approval_status = (data.get("approval_status") or "DRAFT").strip().upper()
     if approval_status not in ALLOWED_STATUSES:
         raise APIError(f"Invalid approval_status. Allowed: {', '.join(sorted(ALLOWED_STATUSES))}.", 400)
+    if actor_role == "staff" and approval_status in {"APPROVED", "REJECTED"}:
+        raise APIError("Only admin or super_admin can set template status to APPROVED or REJECTED.", 403)
 
-    variable_count = extract_variable_count(body_text, header_text)
+    header_var_count, body_var_count, variable_count = extract_template_variable_counts(
+        body_text, header_text
+    )
 
     try:
         with db_cursor(commit=True) as cur:
@@ -130,8 +151,9 @@ def create_template(data, admin_id):
                 """
                 INSERT INTO whatsapp_templates
                     (name, category, language_code, header_text, body_text, footer_text,
-                     variable_count, meta_template_id, approval_status, created_by)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     variable_count, header_variable_count, body_variable_count,
+                     meta_template_id, approval_status, created_by)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     name,
@@ -141,6 +163,8 @@ def create_template(data, admin_id):
                     body_text,
                     footer_text,
                     variable_count,
+                    header_var_count,
+                    body_var_count,
                     meta_template_id,
                     approval_status,
                     admin_id,
@@ -156,7 +180,7 @@ def create_template(data, admin_id):
     return get_template_by_id(template_id)
 
 
-def update_template(template_id, data):
+def update_template(template_id, data, actor_role="admin"):
     """Update an existing WhatsApp template."""
     existing = get_template_by_id(template_id)
 
@@ -187,8 +211,16 @@ def update_template(template_id, data):
     approval_status = (data.get("approval_status") or existing["approval_status"]).strip().upper()
     if approval_status not in ALLOWED_STATUSES:
         raise APIError("Invalid approval_status.", 400)
+    if (
+        actor_role == "staff"
+        and approval_status != existing["approval_status"]
+        and approval_status in {"APPROVED", "REJECTED"}
+    ):
+        raise APIError("Only admin or super_admin can set template status to APPROVED or REJECTED.", 403)
 
-    variable_count = extract_variable_count(body_text, header_text)
+    header_var_count, body_var_count, variable_count = extract_template_variable_counts(
+        body_text, header_text
+    )
 
     try:
         with db_cursor(commit=True) as cur:
@@ -202,6 +234,8 @@ def update_template(template_id, data):
                     body_text = %s,
                     footer_text = %s,
                     variable_count = %s,
+                    header_variable_count = %s,
+                    body_variable_count = %s,
                     meta_template_id = %s,
                     approval_status = %s
                 WHERE id = %s
@@ -214,6 +248,8 @@ def update_template(template_id, data):
                     body_text,
                     footer_text,
                     variable_count,
+                    header_var_count,
+                    body_var_count,
                     meta_template_id,
                     approval_status,
                     template_id,

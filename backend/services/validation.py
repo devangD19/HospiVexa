@@ -58,10 +58,25 @@ def parse_pagination(args, default_limit=25, max_limit=100):
     try:
         page = int(args.get("page", 1))
         limit = int(args.get("limit", default_limit))
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         raise APIError("Pagination parameters 'page' and 'limit' must be integers.", 400) from exc
 
     page = max(1, page)
     limit = max(1, min(limit, max_limit))
     offset = (page - 1) * limit
     return page, limit, offset
+
+
+def parse_positive_int(raw_value, field_name, default=None, max_value=None):
+    """Safely parse a positive integer query parameter or raise 400 APIError."""
+    if raw_value is None or str(raw_value).strip() == "":
+        return default
+    try:
+        value = int(raw_value)
+    except (TypeError, ValueError) as exc:
+        raise APIError(f"Query parameter '{field_name}' must be an integer.", 400) from exc
+    if value < 1:
+        raise APIError(f"Query parameter '{field_name}' must be at least 1.", 400)
+    if max_value is not None:
+        return min(value, max_value)
+    return value

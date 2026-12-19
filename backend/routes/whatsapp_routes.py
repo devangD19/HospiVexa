@@ -20,6 +20,7 @@ def whatsapp_status():
         "has_access_token": bool(Config.WHATSAPP_ACCESS_TOKEN),
         "has_webhook_verify_token": bool(Config.WHATSAPP_WEBHOOK_VERIFY_TOKEN),
         "has_app_secret": bool(Config.WHATSAPP_APP_SECRET),
+        "webhook_fail_closed": not Config.ALLOW_UNSIGNED_WEBHOOKS or Config.is_production(),
     }), 200
 
 
@@ -46,5 +47,6 @@ def preview_api_payload():
         template_name=data["template_name"].strip(),
         language_code=(data.get("language_code") or "en").strip(),
         body_parameters=data.get("body_parameters") or [],
+        header_parameters=data.get("header_parameters") or [],
     )
     return jsonify({"payload": payload}), 200

@@ -1,4 +1,4 @@
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 from werkzeug.exceptions import HTTPException
 
@@ -41,18 +41,41 @@ def register_error_handlers(app):
         }), 500
 
 
-def create_app(start_scheduler=False):
+def register_security_headers(app):
+    """Attach baseline HTTP security headers to every response."""
+
+    @app.after_request
+    def apply_security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if request.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        if Config.is_production(app.config):
+            response.headers.setdefault(
+                "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+            )
+        return response
+
+
+def create_app(start_scheduler=False, config_overrides=None):
     """Application factory creating and configuring the Flask instance."""
     app = Flask(__name__)
     app.config.from_object(Config)
+    if config_overrides:
+        app.config.update(config_overrides)
+
+    Config.validate_runtime_config(app.config)
 
     CORS(
         app,
-        resources={r"/*": {"origins": Config.CORS_ORIGINS}},
+        resources={r"/*": {"origins": app.config["CORS_ORIGINS"]}},
         supports_credentials=True,
     )
 
     register_error_handlers(app)
+    register_security_headers(app)
     app.register_blueprint(system_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(patient_bp)
@@ -74,5 +97,5 @@ if __name__ == "__main__":
     app.run(
         host="127.0.0.1",
         port=5000,
-        debug=Config.DEBUG,
+        debug=bool(app.config.get("DEBUG", False)),
     )

@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from functools import wraps
-from flask import g, request
+import uuid
+from flask import current_app, g, has_app_context, request
 import jwt
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -9,45 +10,94 @@ from database.db import db_cursor
 from services.errors import APIError
 
 
+def _get_jwt_secret():
+    if has_app_context():
+        return current_app.config.get("JWT_SECRET_KEY") or Config.JWT_SECRET_KEY
+    return Config.JWT_SECRET_KEY
+
+
+def _get_jwt_expiration_hours():
+    if has_app_context():
+        return int(current_app.config.get("JWT_EXPIRATION_HOURS", Config.JWT_EXPIRATION_HOURS))
+    return Config.JWT_EXPIRATION_HOURS
+
+
 def hash_password(password):
     """Hash a plain-text password securely."""
     if not password or len(password) < 8:
         raise APIError("Password must be at least 8 characters long.", 400)
+    if len(password) > 128:
+        raise APIError("Password must not exceed 128 characters.", 400)
     return generate_password_hash(password)
 
 
 def verify_password(password, password_hash):
     """Verify a plain-text password against a stored hash."""
-    if not password or not password_hash:
+    if not password or not password_hash or len(password) > 128:
         return False
     return check_password_hash(password_hash, password)
 
 
 def create_access_token(admin):
-    """Create a signed JWT token for an authenticated admin."""
+    """Create a signed JWT token with unique jti for revocation support."""
     now = datetime.now(timezone.utc)
+    exp = now + timedelta(hours=_get_jwt_expiration_hours())
     payload = {
+        "jti": uuid.uuid4().hex,
         "sub": str(admin["id"]),
         "email": admin["email"],
         "role": admin["role"],
         "iat": now,
-        "exp": now + timedelta(hours=Config.JWT_EXPIRATION_HOURS),
+        "exp": exp,
     }
-    return jwt.encode(payload, Config.JWT_SECRET_KEY, algorithm="HS256")
+    return jwt.encode(payload, _get_jwt_secret(), algorithm="HS256")
 
 
 def decode_access_token(token):
     """Decode and validate a JWT access token."""
     try:
-        return jwt.decode(token, Config.JWT_SECRET_KEY, algorithms=["HS256"])
+        return jwt.decode(token, _get_jwt_secret(), algorithms=["HS256"])
     except jwt.ExpiredSignatureError as exc:
         raise APIError("Authentication token has expired. Please log in again.", 401) from exc
     except jwt.InvalidTokenError as exc:
         raise APIError("Invalid authentication token.", 401) from exc
 
 
+def is_token_revoked(jti):
+    """Return True if the JWT ID has been explicitly revoked."""
+    if not jti:
+        return False
+    with db_cursor() as cur:
+        cur.execute("SELECT 1 FROM revoked_tokens WHERE jti = %s LIMIT 1", (jti,))
+        return cur.fetchone() is not None
+
+
+def revoke_token(jti, admin_id, exp_claim):
+    """Record a revoked token jti until its natural expiration."""
+    if not jti:
+        return
+    if isinstance(exp_claim, (int, float)):
+        expires_at = datetime.fromtimestamp(exp_claim, tz=timezone.utc).replace(tzinfo=None)
+    elif isinstance(exp_claim, datetime):
+        expires_at = exp_claim.astimezone(timezone.utc).replace(tzinfo=None)
+    else:
+        expires_at = (datetime.now(timezone.utc) + timedelta(hours=_get_jwt_expiration_hours())).replace(
+            tzinfo=None
+        )
+
+    with db_cursor(commit=True) as cur:
+        cur.execute(
+            """
+            INSERT INTO revoked_tokens (jti, admin_id, expires_at)
+            VALUES (%s, %s, %s)
+            ON DUPLICATE KEY UPDATE revoked_at = CURRENT_TIMESTAMP
+            """,
+            (jti, admin_id, expires_at),
+        )
+
+
 def get_current_admin_from_header():
-    """Extract Bearer token from Authorization header and load active admin."""
+    """Extract Bearer token from Authorization header, check revocation, and load active admin."""
     auth_header = request.headers.get("Authorization", "")
     if not auth_header.startswith("Bearer "):
         raise APIError("Missing or invalid Authorization header. Expected 'Bearer <token>'.", 401)
@@ -57,9 +107,18 @@ def get_current_admin_from_header():
         raise APIError("Authentication token is empty.", 401)
 
     payload = decode_access_token(token)
+    jti = payload.get("jti")
+    if jti and is_token_revoked(jti):
+        raise APIError("Authentication token has been revoked. Please log in again.", 401)
+
     admin_id = payload.get("sub")
     if not admin_id:
         raise APIError("Invalid token subject.", 401)
+
+    try:
+        admin_id_int = int(admin_id)
+    except (TypeError, ValueError) as exc:
+        raise APIError("Invalid token subject.", 401) from exc
 
     with db_cursor() as cur:
         cur.execute(
@@ -68,7 +127,7 @@ def get_current_admin_from_header():
             FROM admins
             WHERE id = %s
             """,
-            (int(admin_id),),
+            (admin_id_int,),
         )
         admin = cur.fetchone()
 
@@ -76,6 +135,8 @@ def get_current_admin_from_header():
         raise APIError("Admin account no longer exists.", 401)
     if not admin["is_active"]:
         raise APIError("Admin account is deactivated.", 403)
+    if has_app_context():
+        g.current_token_payload = payload
     return admin
 
 

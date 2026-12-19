@@ -1,5 +1,5 @@
--- Hospital WhatsApp Campaign Management System
--- MySQL 8.0 Schema Definition
+-- Hospital WhatsApp Campaign Management System (Hospivexa 2.0)
+-- Consolidated MySQL 8.0 Schema Definition (equivalent to migrations 001 + 002)
 
 CREATE TABLE IF NOT EXISTS admins (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -21,10 +21,12 @@ CREATE TABLE IF NOT EXISTS patients (
     preferred_language VARCHAR(20) NOT NULL DEFAULT 'en',
     department VARCHAR(100) NULL,
     tags VARCHAR(255) NULL,
-    consent_status ENUM('opted_in', 'opted_out', 'pending') NOT NULL DEFAULT 'opted_in',
+    consent_status ENUM('opted_in', 'opted_out', 'pending') NOT NULL DEFAULT 'pending',
     consent_updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
     opt_out_reason VARCHAR(255) NULL,
     notes VARCHAR(500) NULL,
+    deleted_at DATETIME NULL DEFAULT NULL,
+    deleted_by INT NULL DEFAULT NULL,
     created_by INT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -33,8 +35,12 @@ CREATE TABLE IF NOT EXISTS patients (
     INDEX idx_patients_consent (consent_status),
     INDEX idx_patients_department (department),
     INDEX idx_patients_name (full_name),
+    INDEX idx_patients_deleted_at (deleted_at),
     CONSTRAINT fk_patients_created_by
         FOREIGN KEY (created_by) REFERENCES admins(id)
+        ON DELETE SET NULL,
+    CONSTRAINT fk_patients_deleted_by
+        FOREIGN KEY (deleted_by) REFERENCES admins(id)
         ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -47,6 +53,8 @@ CREATE TABLE IF NOT EXISTS whatsapp_templates (
     body_text TEXT NOT NULL,
     footer_text VARCHAR(120) NULL,
     variable_count INT NOT NULL DEFAULT 0,
+    header_variable_count INT NOT NULL DEFAULT 0,
+    body_variable_count INT NOT NULL DEFAULT 0,
     meta_template_id VARCHAR(100) NULL,
     approval_status ENUM('APPROVED', 'PENDING', 'REJECTED', 'DRAFT') NOT NULL DEFAULT 'DRAFT',
     created_by INT NULL,
@@ -68,6 +76,8 @@ CREATE TABLE IF NOT EXISTS campaigns (
     target_tag VARCHAR(100) NULL,
     template_variables_json JSON NULL,
     status ENUM('draft', 'scheduled', 'running', 'completed', 'paused', 'cancelled', 'failed') NOT NULL DEFAULT 'draft',
+    claim_token VARCHAR(64) NULL DEFAULT NULL,
+    claimed_at DATETIME NULL DEFAULT NULL,
     scheduled_at DATETIME NULL,
     started_at DATETIME NULL,
     completed_at DATETIME NULL,
@@ -81,6 +91,7 @@ CREATE TABLE IF NOT EXISTS campaigns (
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_campaigns_status (status),
     INDEX idx_campaigns_scheduled_at (scheduled_at),
+    INDEX idx_campaigns_status_scheduled_at (status, scheduled_at),
     CONSTRAINT fk_campaigns_template
         FOREIGN KEY (template_id) REFERENCES whatsapp_templates(id)
         ON DELETE RESTRICT,
@@ -99,6 +110,8 @@ CREATE TABLE IF NOT EXISTS campaign_recipients (
     delivery_status ENUM('pending', 'queued', 'sent', 'delivered', 'read', 'failed', 'skipped_opt_out') NOT NULL DEFAULT 'pending',
     error_code VARCHAR(50) NULL,
     error_message VARCHAR(500) NULL,
+    retry_count INT NOT NULL DEFAULT 0,
+    last_attempt_at DATETIME NULL DEFAULT NULL,
     sent_at DATETIME NULL,
     delivered_at DATETIME NULL,
     read_at DATETIME NULL,
@@ -130,6 +143,7 @@ CREATE TABLE IF NOT EXISTS message_logs (
     INDEX idx_msg_logs_wamid (whatsapp_message_id),
     INDEX idx_msg_logs_campaign (campaign_id),
     INDEX idx_msg_logs_created_at (created_at),
+    INDEX idx_msg_logs_patient_created_at (patient_id, created_at),
     CONSTRAINT fk_msg_logs_campaign
         FOREIGN KEY (campaign_id) REFERENCES campaigns(id)
         ON DELETE SET NULL,
@@ -153,8 +167,36 @@ CREATE TABLE IF NOT EXISTS consent_audit_logs (
     INDEX idx_consent_patient (patient_id),
     CONSTRAINT fk_consent_patient
         FOREIGN KEY (patient_id) REFERENCES patients(id)
-        ON DELETE CASCADE,
+        ON DELETE RESTRICT,
     CONSTRAINT fk_consent_changed_by
         FOREIGN KEY (changed_by) REFERENCES admins(id)
+        ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    admin_id INT NULL,
+    action VARCHAR(80) NOT NULL,
+    resource_type VARCHAR(60) NULL,
+    resource_id VARCHAR(64) NULL,
+    details_json JSON NULL,
+    ip_address VARCHAR(64) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_admin_audit_admin (admin_id),
+    INDEX idx_admin_audit_action (action),
+    INDEX idx_admin_audit_created_at (created_at),
+    CONSTRAINT fk_admin_audit_admin
+        FOREIGN KEY (admin_id) REFERENCES admins(id)
+        ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    jti VARCHAR(64) PRIMARY KEY,
+    admin_id INT NULL,
+    expires_at DATETIME NOT NULL,
+    revoked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_revoked_tokens_expires (expires_at),
+    CONSTRAINT fk_revoked_tokens_admin
+        FOREIGN KEY (admin_id) REFERENCES admins(id)
         ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

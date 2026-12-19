@@ -1,47 +1,89 @@
 from contextlib import contextmanager
-import os
-from pathlib import Path
+import hashlib
+import threading
 import mysql.connector
-from dotenv import load_dotenv
+from mysql.connector import pooling
 
-# Always load backend/.env regardless of the directory Python is launched from
-ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
-load_dotenv(dotenv_path=ENV_PATH)
+from config.settings import Config
+
+_pool_lock = threading.Lock()
+_pools = {}
 
 
-def get_db_connection():
-    """Create and return a MySQL database connection using environment variables."""
-    required_vars = ["DB_HOST", "DB_NAME", "DB_USER"]
-    missing = [var for var in required_vars if not os.getenv(var)]
-    if os.getenv("DB_PASSWORD") is None:
+def _validate_db_config(database=None):
+    target_db = database or Config.DB_NAME
+    missing = []
+    if not Config.DB_HOST:
+        missing.append("DB_HOST")
+    if not target_db:
+        missing.append("DB_NAME")
+    if not Config.DB_USER:
+        missing.append("DB_USER")
+    if Config.DB_PASSWORD is None:
         missing.append("DB_PASSWORD")
-
     if missing:
         raise ValueError(
             f"Missing required database environment variable(s): {', '.join(missing)}"
         )
+    return target_db
 
-    port_str = os.getenv("DB_PORT", "3306")
-    try:
-        port = int(port_str)
-    except ValueError as exc:
-        raise ValueError(
-            f"Invalid DB_PORT value '{port_str}'. It must be an integer."
-        ) from exc
 
+def _get_pool(database=None):
+    target_db = _validate_db_config(database)
+    pool_key = (Config.DB_HOST, int(Config.DB_PORT), target_db, Config.DB_USER)
+
+    with _pool_lock:
+        pool = _pools.get(pool_key)
+        if pool is not None:
+            return pool
+
+        # Pool names in mysql-connector-python have length limits; hash for uniqueness.
+        suffix = hashlib.sha256(f"{pool_key}".encode("utf-8")).hexdigest()[:8]
+        pool_name = f"{Config.DB_POOL_NAME}_{suffix}"[:32]
+        pool = pooling.MySQLConnectionPool(
+            pool_name=pool_name,
+            pool_size=Config.DB_POOL_SIZE,
+            pool_reset_session=True,
+            host=Config.DB_HOST,
+            port=int(Config.DB_PORT),
+            database=target_db,
+            user=Config.DB_USER,
+            password=Config.DB_PASSWORD,
+            connection_timeout=10,
+            autocommit=False,
+        )
+        _pools[pool_key] = pool
+        return pool
+
+
+def get_server_connection():
+    """Create a direct connection to MySQL server without selecting a database."""
+    _validate_db_config(database="mysql")
     return mysql.connector.connect(
-        host=os.getenv("DB_HOST"),
-        port=port,
-        database=os.getenv("DB_NAME"),
-        user=os.getenv("DB_USER"),
-        password=os.getenv("DB_PASSWORD"),
+        host=Config.DB_HOST,
+        port=int(Config.DB_PORT),
+        user=Config.DB_USER,
+        password=Config.DB_PASSWORD,
+        connection_timeout=10,
     )
 
 
+def get_db_connection(database=None):
+    """Acquire a MySQL connection from the thread-safe connection pool."""
+    pool = _get_pool(database=database)
+    return pool.get_connection()
+
+
+def reset_pools():
+    """Clear cached connection pool references (used by tests or config reload)."""
+    with _pool_lock:
+        _pools.clear()
+
+
 @contextmanager
-def db_cursor(dictionary=True, commit=False):
-    """Yield a MySQL cursor and guarantee commit/rollback and cleanup."""
-    connection = get_db_connection()
+def db_cursor(dictionary=True, commit=False, database=None):
+    """Yield a pooled MySQL cursor with guaranteed commit/rollback and return-to-pool."""
+    connection = get_db_connection(database=database)
     cursor = connection.cursor(dictionary=dictionary)
     try:
         yield cursor

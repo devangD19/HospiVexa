@@ -1,7 +1,9 @@
+import logging
 from flask import Blueprint, jsonify
 from config.settings import Config
 from database.db import get_db_connection
 
+logger = logging.getLogger(__name__)
 system_bp = Blueprint("system", __name__)
 
 
@@ -16,7 +18,7 @@ def home():
 
 @system_bp.route("/health", methods=["GET"])
 def health():
-    """Verify application and MySQL database connectivity."""
+    """Verify application and MySQL database connectivity without leaking internals."""
     connection = None
     try:
         connection = get_db_connection()
@@ -31,13 +33,13 @@ def health():
             "database": "disconnected",
             "application": Config.APP_NAME,
         }), 503
-    except Exception as exc:
+    except Exception:
+        logger.exception("Health check database connectivity error")
         return jsonify({
             "status": "unhealthy",
-            "database": "error",
-            "error": str(exc),
+            "database": "unavailable",
             "application": Config.APP_NAME,
-        }), 500
+        }), 503
     finally:
         if connection is not None and connection.is_connected():
             connection.close()
@@ -51,4 +53,5 @@ def api_info():
         "version": Config.API_VERSION,
         "whatsapp_api_version": Config.WHATSAPP_API_VERSION,
         "whatsapp_configured": Config.is_whatsapp_configured(),
+        "webhook_signature_configured": bool(Config.WHATSAPP_APP_SECRET),
     }), 200

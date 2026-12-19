@@ -5,6 +5,7 @@ import time
 
 from database.db import db_cursor
 from services.campaign_service import dispatch_campaign
+from services.errors import APIError
 
 logger = logging.getLogger(__name__)
 _scheduler_started = False
@@ -12,32 +13,41 @@ _scheduler_lock = threading.Lock()
 
 
 def run_due_scheduled_campaigns():
-    """Find all scheduled campaigns whose scheduled_at <= NOW() and dispatch them."""
+    """Find all scheduled campaigns whose UTC scheduled_at <= UTC_TIMESTAMP() and dispatch them."""
     with db_cursor() as cur:
         cur.execute(
             """
             SELECT id
             FROM campaigns
             WHERE status = 'scheduled'
+              AND claim_token IS NULL
               AND scheduled_at IS NOT NULL
-              AND scheduled_at <= NOW()
+              AND scheduled_at <= UTC_TIMESTAMP()
             ORDER BY scheduled_at ASC
             """
         )
         due_rows = cur.fetchall()
 
     processed_ids = []
+    skipped_ids = []
     for row in due_rows:
         campaign_id = row["id"]
         try:
             dispatch_campaign(campaign_id)
             processed_ids.append(campaign_id)
+        except APIError as exc:
+            if exc.status_code == 409:
+                skipped_ids.append(campaign_id)
+                logger.info("Scheduled campaign %s already claimed by another worker.", campaign_id)
+            else:
+                logger.warning("Scheduled campaign %s rejected: %s", campaign_id, exc.message)
         except Exception as exc:
             logger.exception("Failed to dispatch scheduled campaign %s: %s", campaign_id, exc)
 
     return {
         "processed_count": len(processed_ids),
         "campaign_ids": processed_ids,
+        "skipped_campaign_ids": skipped_ids,
     }
 
 
@@ -60,7 +70,8 @@ def start_background_scheduler(app, interval_seconds=30):
     def _loop():
         while True:
             try:
-                run_due_scheduled_campaigns()
+                with app.app_context():
+                    run_due_scheduled_campaigns()
             except Exception as exc:
                 logger.warning("Scheduler loop error: %s", exc)
             time.sleep(interval_seconds)

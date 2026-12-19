@@ -1,5 +1,6 @@
 from flask import Blueprint, Response, g, jsonify, request
 
+from services.audit_service import log_admin_action
 from services.auth_service import require_auth
 from services.errors import APIError
 from services.patient_service import (
@@ -8,6 +9,7 @@ from services.patient_service import (
     get_patient_by_id,
     import_patients_from_csv,
     list_patients,
+    restore_patient,
     update_patient,
     update_patient_consent,
 )
@@ -21,6 +23,10 @@ patient_bp = Blueprint("patients", __name__, url_prefix="/api/patients")
 def get_patients():
     """List patient contacts with search, department, and consent filters."""
     page, limit, offset = parse_pagination(request.args)
+    include_deleted = request.args.get("include_deleted", "").lower() == "true" and g.current_admin["role"] in {
+        "super_admin",
+        "admin",
+    }
     result = list_patients(
         search=request.args.get("search"),
         department=request.args.get("department"),
@@ -28,6 +34,7 @@ def get_patients():
         page=page,
         limit=limit,
         offset=offset,
+        include_deleted=include_deleted,
     )
     return jsonify(result), 200
 
@@ -35,10 +42,14 @@ def get_patients():
 @patient_bp.route("", methods=["POST"])
 @require_auth()
 def add_patient():
-    """Create a new patient contact."""
+    """Create a new patient contact (consent defaults to 'pending')."""
     data = request.get_json(silent=True)
     validate_required_fields(data, ["full_name", "phone_number"])
-    patient = create_patient(data, admin_id=g.current_admin["id"])
+    patient = create_patient(
+        data,
+        admin_id=g.current_admin["id"],
+        actor_role=g.current_admin["role"],
+    )
     return jsonify({"message": "Patient contact created.", "patient": patient}), 201
 
 
@@ -46,7 +57,11 @@ def add_patient():
 @require_auth()
 def get_patient(patient_id):
     """Fetch a single patient contact with consent audit history."""
-    patient = get_patient_by_id(patient_id)
+    include_deleted = request.args.get("include_deleted", "").lower() == "true" and g.current_admin["role"] in {
+        "super_admin",
+        "admin",
+    }
+    patient = get_patient_by_id(patient_id, include_deleted=include_deleted)
     return jsonify({"patient": patient}), 200
 
 
@@ -57,14 +72,19 @@ def edit_patient(patient_id):
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         raise APIError("Request body must be a valid JSON object.", 400)
-    patient = update_patient(patient_id, data, admin_id=g.current_admin["id"])
+    patient = update_patient(
+        patient_id,
+        data,
+        admin_id=g.current_admin["id"],
+        actor_role=g.current_admin["role"],
+    )
     return jsonify({"message": "Patient contact updated.", "patient": patient}), 200
 
 
 @patient_bp.route("/<int:patient_id>/consent", methods=["PATCH"])
 @require_auth()
 def patch_consent(patient_id):
-    """Update patient opt-in / opt-out consent status."""
+    """Update patient opt-in / opt-out consent status (staff may only opt out or mark pending)."""
     data = request.get_json(silent=True)
     validate_required_fields(data, ["consent_status"])
     patient = update_patient_consent(
@@ -72,6 +92,14 @@ def patch_consent(patient_id):
         consent_status=data["consent_status"],
         reason=data.get("reason"),
         admin_id=g.current_admin["id"],
+        actor_role=g.current_admin["role"],
+    )
+    log_admin_action(
+        g.current_admin["id"],
+        "patient.consent_updated",
+        resource_type="patient",
+        resource_id=patient_id,
+        details={"new_status": patient["consent_status"]},
     )
     return jsonify({"message": "Patient consent updated.", "patient": patient}), 200
 
@@ -79,9 +107,29 @@ def patch_consent(patient_id):
 @patient_bp.route("/<int:patient_id>", methods=["DELETE"])
 @require_auth(roles=["super_admin", "admin"])
 def remove_patient(patient_id):
-    """Delete a patient contact."""
-    delete_patient(patient_id)
+    """Soft-delete a patient contact while preserving audit & consent history."""
+    delete_patient(patient_id, admin_id=g.current_admin["id"])
+    log_admin_action(
+        g.current_admin["id"],
+        "patient.soft_deleted",
+        resource_type="patient",
+        resource_id=patient_id,
+    )
     return jsonify({"message": "Patient contact deleted."}), 200
+
+
+@patient_bp.route("/<int:patient_id>/restore", methods=["POST"])
+@require_auth(roles=["super_admin", "admin"])
+def restore_deleted_patient(patient_id):
+    """Restore a soft-deleted patient contact with 'pending' consent status."""
+    patient = restore_patient(patient_id, admin_id=g.current_admin["id"])
+    log_admin_action(
+        g.current_admin["id"],
+        "patient.restored",
+        resource_type="patient",
+        resource_id=patient_id,
+    )
+    return jsonify({"message": "Patient contact restored.", "patient": patient}), 200
 
 
 @patient_bp.route("/csv-template", methods=["GET"])
@@ -90,7 +138,7 @@ def download_csv_template():
     """Return a downloadable sample CSV template for patient contact imports."""
     csv_sample = (
         "full_name,phone_number,patient_code,preferred_language,department,tags,consent_status,notes\n"
-        "Aarav Sharma,+919876543210,PAT-1001,en,Cardiology,outpatient;annual-checkup,opted_in,Prefers morning reminders\n"
+        "Aarav Sharma,+919876543210,PAT-1001,en,Cardiology,outpatient;annual-checkup,pending,Prefers morning reminders\n"
         "Priya Nair,+919123456780,PAT-1002,en,Pediatrics,vaccination,opted_in,\n"
     )
     return Response(
@@ -120,5 +168,17 @@ def upload_patients_csv():
         file_bytes=file_bytes,
         admin_id=g.current_admin["id"],
         duplicate_mode=duplicate_mode,
+        actor_role=g.current_admin["role"],
+    )
+    log_admin_action(
+        g.current_admin["id"],
+        "patient.csv_imported",
+        resource_type="patient",
+        details={
+            "inserted": summary["inserted"],
+            "updated": summary["updated"],
+            "skipped": summary["skipped"],
+            "failed_count": summary["failed_count"],
+        },
     )
     return jsonify({"message": "CSV import processed.", "summary": summary}), 200

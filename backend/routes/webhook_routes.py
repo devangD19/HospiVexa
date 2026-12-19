@@ -3,6 +3,7 @@ from flask import Blueprint, Response, jsonify, request
 from config.settings import Config
 from services.auth_service import require_auth
 from services.errors import APIError
+from services.validation import parse_positive_int
 from services.webhook_service import list_message_logs, process_whatsapp_webhook_payload
 from services.whatsapp_service import verify_webhook_signature
 
@@ -27,11 +28,11 @@ def verify_whatsapp_webhook():
 
 @webhook_bp.route("/whatsapp", methods=["POST"])
 def receive_whatsapp_webhook():
-    """Receive delivery status updates and inbound patient replies from Meta."""
+    """Receive delivery status updates and inbound patient replies from Meta (fail-closed)."""
     raw_body = request.get_data()
     signature = request.headers.get("X-Hub-Signature-256")
     if not verify_webhook_signature(raw_body, signature):
-        raise APIError("Invalid webhook signature.", 403)
+        raise APIError("Invalid or missing webhook signature.", 403)
 
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
@@ -45,8 +46,15 @@ def receive_whatsapp_webhook():
 @require_auth()
 def get_webhook_and_message_logs():
     """List recent outbound, webhook status, and inbound message logs."""
-    campaign_id = request.args.get("campaign_id")
+    campaign_id = parse_positive_int(request.args.get("campaign_id"), "campaign_id")
     direction = request.args.get("direction")
-    limit = int(request.args.get("limit", 50))
+    if direction:
+        allowed = {"outbound", "inbound", "webhook_status"}
+        if direction.strip() not in allowed:
+            raise APIError(
+                f"Invalid direction '{direction}'. Allowed: {', '.join(sorted(allowed))}.",
+                400,
+            )
+    limit = parse_positive_int(request.args.get("limit"), "limit", default=50, max_value=200)
     logs = list_message_logs(campaign_id=campaign_id, direction=direction, limit=limit)
     return jsonify({"logs": logs}), 200

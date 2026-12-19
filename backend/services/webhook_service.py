@@ -1,19 +1,34 @@
 import json
+from config.settings import Config
 from database.db import db_cursor
 from services.campaign_service import refresh_campaign_counters
 from services.patient_service import log_consent_change
 from services.validation import normalize_phone_number
 
-STATUS_RANK = {
+# Monotonic delivery progress ranks. 'failed' is handled explicitly so late
+# webhooks never downgrade 'delivered'/'read' and late 'sent' never overwrites 'failed'.
+DELIVERY_PROGRESS_RANK = {
     "pending": 0,
+    "skipped_opt_out": 0,
     "queued": 1,
     "sent": 2,
     "delivered": 3,
     "read": 4,
-    "failed": 2,
 }
-OPT_OUT_KEYWORDS = {"stop", "unsubscribe", "opt out", "opt-out", "cancel"}
-OPT_IN_KEYWORDS = {"start", "subscribe", "opt in", "opt-in"}
+
+
+def should_apply_status_transition(current_status, incoming_status):
+    """Return True if transitioning recipient delivery_status is valid."""
+    if current_status == incoming_status:
+        return False
+    if incoming_status == "failed":
+        return current_status in {"pending", "queued", "sent"}
+    if current_status == "failed":
+        # Allow genuine late delivery/read confirmations, but never downgrade to 'sent'
+        return incoming_status in {"delivered", "read"}
+    return DELIVERY_PROGRESS_RANK.get(incoming_status, -1) > DELIVERY_PROGRESS_RANK.get(
+        current_status, -1
+    )
 
 
 def process_status_event(status_obj):
@@ -43,31 +58,30 @@ def process_status_event(status_obj):
         recipient_id = recipient["id"] if recipient else None
         patient_id = recipient["patient_id"] if recipient else None
 
-        if recipient:
-            current_rank = STATUS_RANK.get(recipient["delivery_status"], 0)
-            incoming_rank = STATUS_RANK.get(new_status, 0)
-            if incoming_rank >= current_rank or new_status == "failed":
-                cur.execute(
-                    """
-                    UPDATE campaign_recipients
-                    SET delivery_status = %s,
-                        sent_at = IF(%s = 'sent' AND sent_at IS NULL, NOW(), sent_at),
-                        delivered_at = IF(%s = 'delivered' AND delivered_at IS NULL, NOW(), delivered_at),
-                        read_at = IF(%s = 'read' AND read_at IS NULL, NOW(), read_at),
-                        error_code = COALESCE(%s, error_code),
-                        error_message = COALESCE(%s, error_message)
-                    WHERE id = %s
-                    """,
-                    (
-                        new_status,
-                        new_status,
-                        new_status,
-                        new_status,
-                        error_code,
-                        error_message,
-                        recipient_id,
-                    ),
-                )
+        if recipient and should_apply_status_transition(recipient["delivery_status"], new_status):
+            cur.execute(
+                """
+                UPDATE campaign_recipients
+                SET delivery_status = %s,
+                    sent_at = IF(%s = 'sent' AND sent_at IS NULL, NOW(), sent_at),
+                    delivered_at = IF(%s = 'delivered' AND delivered_at IS NULL, NOW(), delivered_at),
+                    read_at = IF(%s = 'read' AND read_at IS NULL, NOW(), read_at),
+                    error_code = IF(%s = 'failed', COALESCE(%s, error_code), error_code),
+                    error_message = IF(%s = 'failed', COALESCE(%s, error_message), error_message)
+                WHERE id = %s
+                """,
+                (
+                    new_status,
+                    new_status,
+                    new_status,
+                    new_status,
+                    new_status,
+                    error_code,
+                    new_status,
+                    error_message,
+                    recipient_id,
+                ),
+            )
             refresh_campaign_counters(cur, campaign_id)
 
         cur.execute(
@@ -91,7 +105,7 @@ def process_status_event(status_obj):
 
 
 def process_inbound_message(message_obj):
-    """Record inbound WhatsApp messages and automatically handle STOP / START consent replies."""
+    """Record inbound WhatsApp messages and handle explicit STOP / START consent replies."""
     raw_from = message_obj.get("from", "")
     text_body = ((message_obj.get("text") or {}).get("body") or "").strip()
     wamid = message_obj.get("id")
@@ -102,17 +116,19 @@ def process_inbound_message(message_obj):
         normalized_phone = raw_from
 
     normalized_text = text_body.lower()
+    is_opt_out = normalized_text in Config.WEBHOOK_OPT_OUT_KEYWORDS
+    is_opt_in = normalized_text in Config.WEBHOOK_OPT_IN_KEYWORDS
     patient_id = None
 
     with db_cursor(commit=True) as cur:
         cur.execute(
-            "SELECT id, consent_status FROM patients WHERE phone_number = %s LIMIT 1",
+            "SELECT id, consent_status FROM patients WHERE phone_number = %s AND deleted_at IS NULL LIMIT 1",
             (normalized_phone,),
         )
         patient = cur.fetchone()
         if patient:
             patient_id = patient["id"]
-            if normalized_text in OPT_OUT_KEYWORDS and patient["consent_status"] != "opted_out":
+            if is_opt_out and patient["consent_status"] != "opted_out":
                 cur.execute(
                     """
                     UPDATE patients
@@ -132,7 +148,7 @@ def process_inbound_message(message_obj):
                     reason=f"Inbound reply: {text_body[:100]}",
                     changed_by=None,
                 )
-            elif normalized_text in OPT_IN_KEYWORDS and patient["consent_status"] != "opted_in":
+            elif is_opt_in and patient["consent_status"] != "opted_in":
                 cur.execute(
                     """
                     UPDATE patients
@@ -153,7 +169,13 @@ def process_inbound_message(message_obj):
                     changed_by=None,
                 )
 
-        event_type = "opt_out" if normalized_text in OPT_OUT_KEYWORDS else "inbound_message"
+        if is_opt_out:
+            event_type = "opt_out"
+        elif is_opt_in:
+            event_type = "opt_in"
+        else:
+            event_type = "inbound_message"
+
         cur.execute(
             """
             INSERT INTO message_logs
@@ -191,7 +213,7 @@ def list_message_logs(campaign_id=None, direction=None, limit=50):
     where_clauses = []
     params = []
 
-    if campaign_id:
+    if campaign_id is not None:
         where_clauses.append("ml.campaign_id = %s")
         params.append(int(campaign_id))
     if direction:
@@ -212,6 +234,6 @@ def list_message_logs(campaign_id=None, direction=None, limit=50):
             ORDER BY ml.id DESC
             LIMIT %s
             """,
-            tuple(params + [min(max(1, limit), 200)]),
+            tuple(params + [min(max(1, int(limit)), 200)]),
         )
         return cur.fetchall()

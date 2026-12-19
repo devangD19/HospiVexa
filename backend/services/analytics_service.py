@@ -1,14 +1,34 @@
 import csv
 import io
+import re
 from database.db import db_cursor
 from services.campaign_service import get_campaign_by_id
 
+_E164_PHONE_REGEX = re.compile(r"^\+[1-9]\d{7,14}$")
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_csv_cell(value):
+    """Neutralize spreadsheet formula injection in exported CSV cells."""
+    if value is None:
+        return ""
+    text = str(value)
+    if not text:
+        return ""
+    if text[0] in _FORMULA_PREFIXES:
+        # Preserve valid international E.164 phone numbers cleanly
+        if text[0] == "+" and _E164_PHONE_REGEX.match(text):
+            return text
+        return f"'{text}"
+    return text
+
 
 def compute_rate(numerator, denominator):
-    """Return rounded percentage rate safely."""
+    """Return rounded percentage rate safely clamped to 0..100."""
     if not denominator:
         return 0.0
-    return round((numerator / denominator) * 100.0, 2)
+    rate = (numerator / denominator) * 100.0
+    return round(min(100.0, max(0.0, rate)), 2)
 
 
 def get_analytics_overview():
@@ -33,6 +53,7 @@ def get_analytics_overview():
             """
             SELECT consent_status, COUNT(*) AS cnt
             FROM patients
+            WHERE deleted_at IS NULL
             GROUP BY consent_status
             """
         )
@@ -46,6 +67,7 @@ def get_analytics_overview():
                 COUNT(*) AS patient_count,
                 SUM(consent_status = 'opted_in') AS opted_in_count
             FROM patients
+            WHERE deleted_at IS NULL
             GROUP BY COALESCE(NULLIF(department, ''), 'Unassigned')
             ORDER BY patient_count DESC
             LIMIT 15
@@ -77,7 +99,7 @@ def get_analytics_overview():
             campaign_rows.append({
                 **row,
                 "delivery_rate": compute_rate(delivered, sent),
-                "read_rate": compute_rate(read, delivered or sent),
+                "read_rate": compute_rate(read, max(delivered, read, sent)),
             })
 
     total_sent = int(c_totals.get("total_sent") or 0)
@@ -94,7 +116,7 @@ def get_analytics_overview():
             "total_read": total_read,
             "total_failed": int(c_totals.get("total_failed") or 0),
             "delivery_rate": compute_rate(total_delivered, total_sent),
-            "read_rate": compute_rate(total_read, total_delivered or total_sent),
+            "read_rate": compute_rate(total_read, max(total_delivered, total_read, total_sent)),
         },
         "consent_breakdown": {
             "opted_in": int(consent_breakdown.get("opted_in", 0)),
@@ -121,18 +143,20 @@ def get_campaign_analytics(campaign_id):
         )
         breakdown = {row["delivery_status"]: int(row["cnt"]) for row in cur.fetchall()}
 
+    delivered = int(campaign["delivered_count"] or 0)
+    read = int(campaign["read_count"] or 0)
+    sent = int(campaign["sent_count"] or 0)
+
     return {
         "campaign": campaign,
         "status_breakdown": breakdown,
-        "delivery_rate": compute_rate(campaign["delivered_count"], campaign["sent_count"]),
-        "read_rate": compute_rate(
-            campaign["read_count"], campaign["delivered_count"] or campaign["sent_count"]
-        ),
+        "delivery_rate": compute_rate(delivered, sent),
+        "read_rate": compute_rate(read, max(delivered, read, sent)),
     }
 
 
 def export_campaign_report_csv(campaign_id):
-    """Generate a CSV delivery report for a campaign."""
+    """Generate a formula-safe CSV delivery report for a campaign."""
     campaign = get_campaign_by_id(campaign_id, include_recipients=True)
     output = io.StringIO()
     writer = csv.writer(output)
@@ -153,18 +177,18 @@ def export_campaign_report_csv(campaign_id):
     ])
     for rec in campaign.get("recipients", []):
         writer.writerow([
-            campaign["id"],
-            campaign["name"],
-            rec.get("patient_name"),
-            rec.get("phone_number"),
-            rec.get("department") or "",
-            rec.get("consent_status"),
-            rec.get("delivery_status"),
-            rec.get("whatsapp_message_id") or "",
-            rec.get("error_code") or "",
-            rec.get("error_message") or "",
-            rec.get("sent_at") or "",
-            rec.get("delivered_at") or "",
-            rec.get("read_at") or "",
+            sanitize_csv_cell(campaign["id"]),
+            sanitize_csv_cell(campaign["name"]),
+            sanitize_csv_cell(rec.get("patient_name")),
+            sanitize_csv_cell(rec.get("phone_number")),
+            sanitize_csv_cell(rec.get("department") or ""),
+            sanitize_csv_cell(rec.get("consent_status")),
+            sanitize_csv_cell(rec.get("delivery_status")),
+            sanitize_csv_cell(rec.get("whatsapp_message_id") or ""),
+            sanitize_csv_cell(rec.get("error_code") or ""),
+            sanitize_csv_cell(rec.get("error_message") or ""),
+            sanitize_csv_cell(rec.get("sent_at") or ""),
+            sanitize_csv_cell(rec.get("delivered_at") or ""),
+            sanitize_csv_cell(rec.get("read_at") or ""),
         ])
     return output.getvalue()

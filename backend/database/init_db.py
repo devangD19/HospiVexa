@@ -1,35 +1,18 @@
-from pathlib import Path
-from database.db import get_db_connection
-
-SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
+from database.migrate import run_migrations
 
 
-def initialize_database():
-    """Execute schema.sql statements to create all required tables if missing."""
-    sql_script = SCHEMA_PATH.read_text(encoding="utf-8")
-    statements = [stmt.strip() for stmt in sql_script.split(";") if stmt.strip()]
-
-    connection = None
-    cursor = None
-    try:
-        connection = get_db_connection()
-        cursor = connection.cursor()
-        for statement in statements:
-            cursor.execute(statement)
-        connection.commit()
-
-        cursor.execute("SHOW TABLES")
-        tables = [row[0] for row in cursor.fetchall()]
-        return tables
-    finally:
-        if cursor is not None:
-            cursor.close()
-        if connection is not None and connection.is_connected():
-            connection.close()
+def initialize_database(database=None):
+    """Run all versioned migrations idempotently to initialize or upgrade the database."""
+    result = run_migrations(database=database)
+    return result["tables"]
 
 
 if __name__ == "__main__":
-    created_tables = initialize_database()
-    print(f"Schema initialized successfully. Tables ({len(created_tables)}):")
-    for table_name in created_tables:
+    result = run_migrations()
+    print(f"Schema initialized via migrations. Tables ({len(result['tables'])}):")
+    if result["applied"]:
+        print("Applied:", ", ".join(result["applied"]))
+    if result["skipped"]:
+        print("Already applied:", ", ".join(result["skipped"]))
+    for table_name in result["tables"]:
         print(f" - {table_name}")
