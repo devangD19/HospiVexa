@@ -18,15 +18,19 @@ function statusBadge(status) {
 export default function LogsView() {
   const [logs, setLogs] = useState([]);
   const [direction, setDirection] = useState('');
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   async function loadLogs() {
+    setLoading(true);
     setError('');
     try {
       const data = await api.getWebhookLogs({ direction, limit: 80 });
       setLogs(data.logs || []);
     } catch (err) {
       setError(err.message);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -84,7 +88,11 @@ export default function LogsView() {
               </tr>
             </thead>
             <tbody>
-              {logs.length === 0 ? (
+              {loading ? (
+                <tr>
+                  <td colSpan={7} className="table-empty">Loading delivery logs…</td>
+                </tr>
+              ) : logs.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="table-empty">
                     No message delivery or webhook events recorded yet.

@@ -1,5 +1,8 @@
--- Hospital WhatsApp Campaign Management System (Hospivexa 2.0)
--- Consolidated MySQL 8.0 Schema Definition (equivalent to migrations 001 + 002)
+-- Hospital WhatsApp Campaign Management System (Hospivexa)
+-- NOTE: For current schema (including migrations 001–005: multi-hospital SaaS,
+-- segments, encrypted WhatsApp configs, and dispatch queue), run:
+--   .\venv\Scripts\python.exe -m database.migrate
+-- This file reflects the legacy Phase 1 baseline only.
 
 CREATE TABLE IF NOT EXISTS admins (
     id INT AUTO_INCREMENT PRIMARY KEY,

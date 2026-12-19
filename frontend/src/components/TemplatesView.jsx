@@ -297,21 +297,21 @@ export default function TemplatesView({ admin }) {
 
           <div className="whatsapp-preview">
             <div className="whatsapp-bubble">
-              {(previewResult ? previewResult.rendered.header : form.header_text) && (
+              {(previewResult?._tpl?.header_text ?? form.header_text) && (
                 <div className="wa-header">
-                  {previewResult ? previewResult.rendered.header : form.header_text}
+                  {String(previewResult?._tpl?.header_text ?? form.header_text)
+                    .replaceAll('{{1}}', sampleVars[1] || '{{1}}')
+                    .replaceAll('{{2}}', sampleVars[2] || '{{2}}')}
                 </div>
               )}
               <div>
-                {previewResult
-                  ? previewResult.rendered.body
-                  : form.body_text
-                      .replaceAll('{{1}}', sampleVars[1] || '{{1}}')
-                      .replaceAll('{{2}}', sampleVars[2] || '{{2}}')}
+                {String(previewResult?._tpl?.body_text ?? form.body_text)
+                  .replaceAll('{{1}}', sampleVars[1] || '{{1}}')
+                  .replaceAll('{{2}}', sampleVars[2] || '{{2}}')}
               </div>
-              {(previewResult ? previewResult.rendered.footer : form.footer_text) && (
+              {(previewResult?._tpl?.footer_text ?? form.footer_text) && (
                 <div className="wa-footer">
-                  {previewResult ? previewResult.rendered.footer : form.footer_text}
+                  {previewResult?._tpl?.footer_text ?? form.footer_text}
                 </div>
               )}
             </div>

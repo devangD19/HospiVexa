@@ -28,6 +28,7 @@ import PlatformAdminView from './components/PlatformAdminView';
 import SettingsView from './components/SettingsView';
 import SegmentsView from './components/SegmentsView';
 import TemplatesView from './components/TemplatesView';
+import TokenActionView from './components/TokenActionView';
 import WhatsappConfigView from './components/WhatsappConfigView';
 import { getRoleLabel, isPlatformAdmin, isVerifiedHospitalUser } from './utils/roles';
 
@@ -144,6 +145,13 @@ export default function App() {
   const [sessionNotice, setSessionNotice] = useState('');
   const [onboardingNotice, setOnboardingNotice] = useState('');
   const [publicLegalDoc, setPublicLegalDoc] = useState('');
+  const [tokenRoute, setTokenRoute] = useState(() => {
+    const path = window.location.pathname;
+    const params = new URLSearchParams(window.location.search);
+    if (path === '/verify-email') return { mode: 'verify-email', token: params.get('token') || '' };
+    if (path === '/reset-password') return { mode: 'reset-password', token: params.get('token') || '' };
+    return null;
+  });
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -227,24 +235,38 @@ export default function App() {
     );
   }
 
-  if (publicLegalDoc) {
+  if (tokenRoute) {
     return (
-      <LegalPageView
-        documentType={publicLegalDoc}
-        standalone
-        onBack={() => setPublicLegalDoc('')}
+      <TokenActionView
+        mode={tokenRoute.mode}
+        token={tokenRoute.token}
+        onDone={() => {
+          window.history.replaceState({}, '', '/');
+          setTokenRoute(null);
+        }}
       />
     );
   }
 
   if (!admin) {
     return (
-      <LoginView
-        initialized={initialized}
-        onAuthenticated={handleAuthenticated}
-        onOpenLegal={(docType) => setPublicLegalDoc(docType)}
-        sessionNotice={sessionNotice}
-      />
+      <>
+        {publicLegalDoc && (
+          <LegalPageView
+            documentType={publicLegalDoc}
+            standalone
+            onBack={() => setPublicLegalDoc('')}
+          />
+        )}
+        <div style={{ display: publicLegalDoc ? 'none' : 'contents' }}>
+          <LoginView
+            initialized={initialized}
+            onAuthenticated={handleAuthenticated}
+            onOpenLegal={(docType) => setPublicLegalDoc(docType)}
+            sessionNotice={sessionNotice}
+          />
+        </div>
+      </>
     );
   }
 

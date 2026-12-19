@@ -21,13 +21,16 @@ export default function DashboardView({ onNavigate }) {
   const [health, setHealth] = useState(null);
   const [waStatus, setWaStatus] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
+  const [campaignTotal, setCampaignTotal] = useState(0);
   const [patientTotal, setPatientTotal] = useState(0);
   const [optedOutTotal, setOptedOutTotal] = useState(0);
   const [templateTotal, setTemplateTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
     async function loadSummary() {
+      setLoading(true);
       try {
         const [h, wa, pAll, pOut, tpls, camps] = await Promise.all([
           api.getHealth(),
@@ -43,8 +46,11 @@ export default function DashboardView({ onNavigate }) {
         setOptedOutTotal(pOut.pagination?.total || 0);
         setTemplateTotal((tpls.templates || []).length);
         setCampaigns(camps.campaigns || []);
+        setCampaignTotal(camps.pagination?.total || (camps.campaigns || []).length);
       } catch (err) {
         setError(err.message);
+      } finally {
+        setLoading(false);
       }
     }
     loadSummary();
@@ -79,10 +85,16 @@ export default function DashboardView({ onNavigate }) {
         <div className="alert alert-warning">
           <IconAlert size={16} />
           <div>
-            <strong>Meta WhatsApp Cloud API credentials pending.</strong> Contacts, templates, and
-            campaign drafts are ready locally. Live dispatch activates once{' '}
-            <code>WHATSAPP_PHONE_NUMBER_ID</code>, <code>WHATSAPP_ACCESS_TOKEN</code>, and{' '}
-            <code>WHATSAPP_APP_SECRET</code> are configured in <code>backend/.env</code>.
+            <strong>Hospital WhatsApp Cloud API not configured yet.</strong> Contacts, segments,
+            templates, and campaign drafts work locally. Open{' '}
+            <button
+              type="button"
+              onClick={() => onNavigate('whatsapp_config')}
+              style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', fontWeight: 600, textDecoration: 'underline', cursor: 'pointer' }}
+            >
+              WhatsApp Setup
+            </button>{' '}
+            to save your hospital’s encrypted Meta credentials before live dispatch.
           </div>
         </div>
       )}
@@ -108,11 +120,11 @@ export default function DashboardView({ onNavigate }) {
 
         <div className="kpi-card">
           <div className="kpi-top">
-            <span className="kpi-label">Recent Campaigns</span>
+            <span className="kpi-label">Total Campaigns</span>
             <span className="kpi-icon"><IconSend size={16} /></span>
           </div>
-          <div className="kpi-value">{campaigns.length}</div>
-          <div className="kpi-meta">Latest tracked outreach</div>
+          <div className="kpi-value">{loading ? '—' : campaignTotal}</div>
+          <div className="kpi-meta">{campaigns.length} shown below</div>
         </div>
 
         <div className="kpi-card">

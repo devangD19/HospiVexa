@@ -277,6 +277,7 @@ class MultiHospitalTestCase(unittest.TestCase):
         )
         self.assertEqual(dl_plat.status_code, 200)
         self.assertEqual(dl_plat.headers.get("X-Content-Type-Options"), "nosniff")
+        dl_plat.close()
 
         # Reject requires a reason (400 without reason)
         self.assertEqual(

@@ -74,7 +74,17 @@ export default function LoginView({ initialized, onAuthenticated, onOpenLegal, s
           </div>
         </div>
 
-        <div className="auth-footnote" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+        <div
+          className="auth-footnote"
+          style={{
+            display: 'flex',
+            gap: '8px 14px',
+            flexWrap: 'wrap',
+            marginTop: 24,
+            paddingTop: 14,
+            borderTop: '1px solid var(--border-subtle)',
+          }}
+        >
           <button type="button" onClick={() => onOpenLegal('terms_of_service')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-muted)', textDecoration: 'underline', cursor: 'pointer', fontSize: 12 }}>
             Terms of Service
           </button>

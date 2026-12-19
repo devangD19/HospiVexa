@@ -386,6 +386,65 @@ class Phase3TestCase(unittest.TestCase):
             self.assertEqual(s3["retried"], 0)
         self.assertEqual(claim_next_jobs(campaign_id=clone_id), [])
 
+    def test_cross_hospital_campaign_access_and_expired_tokens(self):
+        # Cross-hospital campaign & patient_ids isolation
+        pa = self.client.post(
+            "/api/patients",
+            headers=self.headers_a,
+            json={"full_name": "Alpha Only", "phone_number": "9933003300", "consent_status": "opted_in"},
+        ).get_json()["patient"]
+        tpl_a = self.client.post(
+            "/api/templates",
+            headers=self.headers_a,
+            json={"name": "alpha_only_tpl", "body_text": "Hi {{1}}", "approval_status": "APPROVED"},
+        ).get_json()["template"]
+        tpl_b = self.client.post(
+            "/api/templates",
+            headers=self.headers_b,
+            json={"name": "beta_own_tpl", "body_text": "Hi {{1}}", "approval_status": "APPROVED"},
+        ).get_json()["template"]
+        camp_a = self.client.post(
+            "/api/campaigns",
+            headers=self.headers_a,
+            json={"name": "Alpha Private Campaign", "template_id": tpl_a["id"], "patient_ids": [pa["id"]]},
+        ).get_json()["campaign"]
+
+        # Hospital B cannot read/edit/approve/send/delete Hospital A's campaign
+        for method, path in [
+            ("GET", f"/api/campaigns/{camp_a['id']}"),
+            ("PUT", f"/api/campaigns/{camp_a['id']}"),
+            ("POST", f"/api/campaigns/{camp_a['id']}/approve"),
+            ("POST", f"/api/campaigns/{camp_a['id']}/send"),
+            ("DELETE", f"/api/campaigns/{camp_a['id']}"),
+        ]:
+            resp = getattr(self.client, method.lower())(path, headers=self.headers_b, json={"name": "Hijack"})
+            self.assertEqual(resp.status_code, 404, f"{method} {path} returned {resp.status_code}")
+
+        # Hospital B cannot sneak Hospital A's patient_id into its own campaign
+        cross_pat = self.client.post(
+            "/api/campaigns",
+            headers=self.headers_b,
+            json={"name": "Sneak", "template_id": tpl_b["id"], "patient_ids": [pa["id"]]},
+        )
+        self.assertEqual(cross_pat.status_code, 400)
+
+        # Expired email verification and password reset tokens MUST be rejected (400)
+        from services.token_service import create_email_verification_token, create_password_reset_token
+
+        with db_cursor() as cur:
+            cur.execute("SELECT id FROM admins WHERE email = 'b@p3.local'")
+            uid_b = cur.fetchone()["id"]
+        raw_ev, _ = create_email_verification_token(uid_b, ttl_hours=-1)
+        raw_pr, _ = create_password_reset_token(uid_b, ttl_minutes=-1)
+        self.assertEqual(self.client.post("/api/auth/verify-email", json={"token": raw_ev}).status_code, 400)
+        self.assertEqual(
+            self.client.post(
+                "/api/auth/reset-password",
+                json={"token": raw_pr, "new_password": "Expired@Password9!"},
+            ).status_code,
+            400,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
