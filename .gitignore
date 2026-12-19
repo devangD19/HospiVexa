@@ -32,9 +32,11 @@ frontend/node_modules/
 frontend/dist/
 npm-debug.log*
 
-# Local Data / Vector Stores (future phases)
+# Local Data / Private Uploads / Vector Stores
 *.db
 *.sqlite*
+backend/private_storage/
+private_storage/
 
 # IDE / OS
 .vscode/

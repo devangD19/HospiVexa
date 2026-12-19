@@ -69,9 +69,16 @@ export const api = {
   getInfo: () => request('/api/info'),
   getAuthStatus: () => request('/api/auth/status'),
   register: (payload) => request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
+  registerHospital: (payload) =>
+    request('/api/hospitals/register', { method: 'POST', body: JSON.stringify(payload) }),
+  verifyEmail: (token) =>
+    request('/api/auth/verify-email', { method: 'POST', body: JSON.stringify({ token }) }),
+  resendVerification: () => request('/api/auth/resend-verification', { method: 'POST' }),
   login: (payload) => request('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
   forgotPassword: (email) =>
     request('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
+  resetPassword: (payload) =>
+    request('/api/auth/reset-password', { method: 'POST', body: JSON.stringify(payload) }),
   logout: () => request('/api/auth/logout', { method: 'POST' }),
   getMe: () => request('/api/auth/me'),
   changePassword: (payload) =>
@@ -79,6 +86,39 @@ export const api = {
   getAdmins: () => request('/api/auth/admins'),
   updateAdmin: (id, payload) =>
     request(`/api/auth/admins/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+
+  // Hospital Onboarding
+  getMyHospital: () => request('/api/hospitals/me'),
+  saveHospitalProfile: (payload) =>
+    request('/api/hospitals/profile', { method: 'PUT', body: JSON.stringify(payload) }),
+  uploadHospitalDocument: (documentType, file) => {
+    const fd = new FormData();
+    fd.append('document_type', documentType);
+    fd.append('file', file);
+    return request('/api/hospitals/documents', { method: 'POST', body: fd });
+  },
+  downloadOwnDocument: (docId) =>
+    request(`/api/hospitals/documents/${docId}/download`, { rawResponse: true }),
+
+  // Platform Admin Verification
+  getPlatformHospitals: (params = {}) => {
+    const query = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+    ).toString();
+    return request(`/api/platform/hospitals${query ? `?${query}` : ''}`);
+  },
+  getPlatformHospital: (id) => request(`/api/platform/hospitals/${id}`),
+  updateHospitalStatus: (id, payload) =>
+    request(`/api/platform/hospitals/${id}/status`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  downloadPlatformDocument: (hospitalId, docId) =>
+    request(`/api/platform/hospitals/${hospitalId}/documents/${docId}/download`, { rawResponse: true }),
+
+  // Legal Documents
+  getLegalDocuments: () => request('/api/legal/documents'),
+  getLegalDocument: (docType) => request(`/api/legal/documents/${docType}`),
+  acceptLegalDocument: (documentType) =>
+    request('/api/legal/accept', { method: 'POST', body: JSON.stringify({ document_type: documentType }) }),
+  getMyLegalAcceptances: () => request('/api/legal/acceptances'),
 
   getPatients: (params = {}) => {
     const query = new URLSearchParams(

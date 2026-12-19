@@ -90,8 +90,8 @@ def _unpack_rendered_variables(raw_vars):
     return [], []
 
 
-def select_audience(patient_ids=None, target_department=None, target_tag=None):
-    """Select active (non-deleted) target patient contacts while respecting consent rules."""
+def select_audience(hospital_id, patient_ids=None, target_department=None, target_tag=None):
+    """Select active (non-deleted) target patient contacts strictly inside hospital_id."""
     with db_cursor() as cur:
         if patient_ids:
             if not isinstance(patient_ids, list) or not all(isinstance(x, int) and not isinstance(x, bool) for x in patient_ids):
@@ -101,15 +101,15 @@ def select_audience(patient_ids=None, target_department=None, target_tag=None):
                 f"""
                 SELECT id, patient_code, full_name, phone_number, department, consent_status
                 FROM patients
-                WHERE id IN ({placeholders}) AND deleted_at IS NULL
+                WHERE hospital_id = %s AND id IN ({placeholders}) AND deleted_at IS NULL
                 ORDER BY id ASC
                 """,
-                tuple(patient_ids),
+                tuple([hospital_id] + patient_ids),
             )
             return cur.fetchall()
 
-        where_clauses = ["deleted_at IS NULL", "consent_status = 'opted_in'"]
-        params = []
+        where_clauses = ["hospital_id = %s", "deleted_at IS NULL", "consent_status = 'opted_in'"]
+        params = [hospital_id]
         if target_department and target_department.strip().upper() != "ALL":
             where_clauses.append("department = %s")
             params.append(target_department.strip())
@@ -138,8 +138,8 @@ def _validate_template_approved(template):
         )
 
 
-def create_campaign(data, admin_id):
-    """Create a campaign, validate template approval, resolve recipients, and store snapshot records."""
+def create_campaign(hospital_id, data, admin_id):
+    """Create a campaign scoped strictly to hospital_id."""
     name = data["name"].strip()[:160]
     if not name:
         raise APIError("Campaign name cannot be empty.", 400)
@@ -151,7 +151,7 @@ def create_campaign(data, admin_id):
         except (TypeError, ValueError) as exc:
             raise APIError("template_id must be a valid integer.", 400) from exc
 
-    template = get_template_by_id(template_id)
+    template = get_template_by_id(hospital_id, template_id)
     _validate_template_approved(template)
 
     scheduled_at = parse_scheduled_datetime(data.get("scheduled_at"))
@@ -163,6 +163,7 @@ def create_campaign(data, admin_id):
     patient_ids = data.get("patient_ids")
 
     audience = select_audience(
+        hospital_id=hospital_id,
         patient_ids=patient_ids,
         target_department=target_department,
         target_tag=target_tag,
@@ -184,11 +185,12 @@ def create_campaign(data, admin_id):
         cur.execute(
             """
             INSERT INTO campaigns
-                (name, description, template_id, target_department, target_tag,
+                (hospital_id, name, description, template_id, target_department, target_tag,
                  template_variables_json, status, scheduled_at, total_recipients, created_by)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
+                hospital_id,
                 name,
                 description,
                 template["id"],
@@ -229,13 +231,13 @@ def create_campaign(data, admin_id):
                 ),
             )
 
-    return get_campaign_by_id(campaign_id)
+    return get_campaign_by_id(hospital_id, campaign_id)
 
 
-def list_campaigns(status=None, search=None, page=1, limit=25, offset=0):
-    """List campaigns with template details and pagination."""
-    where_clauses = []
-    params = []
+def list_campaigns(hospital_id, status=None, search=None, page=1, limit=25, offset=0):
+    """List campaigns strictly scoped to hospital_id."""
+    where_clauses = ["c.hospital_id = %s"]
+    params = [hospital_id]
 
     if status:
         where_clauses.append("c.status = %s")
@@ -284,8 +286,8 @@ def list_campaigns(status=None, search=None, page=1, limit=25, offset=0):
     }
 
 
-def get_campaign_by_id(campaign_id, include_recipients=True):
-    """Fetch a campaign and its recipients."""
+def get_campaign_by_id(hospital_id, campaign_id, include_recipients=True):
+    """Fetch a campaign and its recipients strictly within hospital_id."""
     with db_cursor() as cur:
         cur.execute(
             """
@@ -297,9 +299,9 @@ def get_campaign_by_id(campaign_id, include_recipients=True):
                    t.body_variable_count AS template_body_variable_count
             FROM campaigns c
             JOIN whatsapp_templates t ON c.template_id = t.id
-            WHERE c.id = %s
+            WHERE c.id = %s AND c.hospital_id = %s
             """,
-            (campaign_id,),
+            (campaign_id, hospital_id),
         )
         campaign = cur.fetchone()
         if not campaign:
@@ -358,7 +360,7 @@ def refresh_campaign_counters(cur, campaign_id):
     )
 
 
-def _claim_campaign_for_dispatch(campaign_id):
+def _claim_campaign_for_dispatch(hospital_id, campaign_id):
     """Atomically claim a campaign so concurrent scheduler/manual sends cannot double-dispatch."""
     claim_token = uuid.uuid4().hex
     with db_cursor(commit=True) as cur:
@@ -370,15 +372,16 @@ def _claim_campaign_for_dispatch(campaign_id):
                 claimed_at = UTC_TIMESTAMP(),
                 started_at = COALESCE(started_at, NOW())
             WHERE id = %s
+              AND hospital_id = %s
               AND status IN ('draft', 'scheduled', 'paused')
               AND claim_token IS NULL
             """,
-            (claim_token, campaign_id),
+            (claim_token, campaign_id, hospital_id),
         )
         claimed = cur.rowcount == 1
 
     if not claimed:
-        current = get_campaign_by_id(campaign_id, include_recipients=False)
+        current = get_campaign_by_id(hospital_id, campaign_id, include_recipients=False)
         raise APIError(
             f"Campaign cannot be dispatched right now (current status: '{current['status']}').",
             409,
@@ -386,9 +389,9 @@ def _claim_campaign_for_dispatch(campaign_id):
     return claim_token
 
 
-def dispatch_campaign(campaign_id):
-    """Execute sending for all pending recipients of a campaign with atomic anti-double-send locking."""
-    campaign = get_campaign_by_id(campaign_id, include_recipients=False)
+def dispatch_campaign(hospital_id, campaign_id):
+    """Execute sending for all pending recipients of a campaign strictly within hospital_id."""
+    campaign = get_campaign_by_id(hospital_id, campaign_id, include_recipients=False)
     if campaign["template_approval_status"] != "APPROVED":
         raise APIError(
             f"Cannot dispatch campaign: template '{campaign['template_name']}' is "
@@ -396,7 +399,7 @@ def dispatch_campaign(campaign_id):
             400,
         )
 
-    claim_token = _claim_campaign_for_dispatch(campaign_id)
+    claim_token = _claim_campaign_for_dispatch(hospital_id, campaign_id)
     rate_delay = float(
         current_app.config.get("CAMPAIGN_DISPATCH_RATE_DELAY_SECONDS", Config.CAMPAIGN_DISPATCH_RATE_DELAY_SECONDS)
         if has_app_context()
@@ -467,11 +470,12 @@ def dispatch_campaign(campaign_id):
                     cur.execute(
                         """
                         INSERT INTO message_logs
-                            (campaign_id, recipient_id, patient_id, whatsapp_message_id,
+                            (hospital_id, campaign_id, recipient_id, patient_id, whatsapp_message_id,
                              direction, event_type, status, payload_json)
-                        VALUES (%s, %s, %s, %s, 'outbound', 'send_attempt', 'sent', %s)
+                        VALUES (%s, %s, %s, %s, %s, 'outbound', 'send_attempt', 'sent', %s)
                         """,
                         (
+                            hospital_id,
                             campaign_id,
                             recipient["id"],
                             recipient["patient_id"],
@@ -500,11 +504,12 @@ def dispatch_campaign(campaign_id):
                     cur.execute(
                         """
                         INSERT INTO message_logs
-                            (campaign_id, recipient_id, patient_id, whatsapp_message_id,
+                            (hospital_id, campaign_id, recipient_id, patient_id, whatsapp_message_id,
                              direction, event_type, status, payload_json)
-                        VALUES (%s, %s, %s, NULL, 'outbound', 'send_attempt', 'failed', %s)
+                        VALUES (%s, %s, %s, %s, NULL, 'outbound', 'send_attempt', 'failed', %s)
                         """,
                         (
+                            hospital_id,
                             campaign_id,
                             recipient["id"],
                             recipient["patient_id"],
@@ -555,12 +560,12 @@ def dispatch_campaign(campaign_id):
             )
         raise
 
-    return get_campaign_by_id(campaign_id)
+    return get_campaign_by_id(hospital_id, campaign_id)
 
 
-def dispatch_campaign_in_background(app, campaign_id):
+def dispatch_campaign_in_background(app, hospital_id, campaign_id):
     """Launch campaign dispatch on a background daemon thread (safe via atomic claim lock)."""
-    campaign = get_campaign_by_id(campaign_id, include_recipients=False)
+    campaign = get_campaign_by_id(hospital_id, campaign_id, include_recipients=False)
     if campaign["template_approval_status"] != "APPROVED":
         raise APIError(
             f"Cannot dispatch campaign: template '{campaign['template_name']}' is "
@@ -576,7 +581,7 @@ def dispatch_campaign_in_background(app, campaign_id):
     def _runner():
         with app.app_context():
             try:
-                dispatch_campaign(campaign_id)
+                dispatch_campaign(hospital_id, campaign_id)
             except APIError as exc:
                 logger.info("Background dispatch skipped for campaign %s: %s", campaign_id, exc.message)
             except Exception as exc:
@@ -587,33 +592,34 @@ def dispatch_campaign_in_background(app, campaign_id):
     return campaign
 
 
-def cancel_campaign(campaign_id):
-    """Cancel a draft, scheduled, or paused campaign (never a running one)."""
+def cancel_campaign(hospital_id, campaign_id):
+    """Cancel a draft, scheduled, or paused campaign strictly within hospital_id."""
     with db_cursor(commit=True) as cur:
         cur.execute(
             """
             UPDATE campaigns
             SET status = 'cancelled'
             WHERE id = %s
+              AND hospital_id = %s
               AND status IN ('draft', 'scheduled', 'paused')
               AND claim_token IS NULL
             """,
-            (campaign_id,),
+            (campaign_id, hospital_id),
         )
         updated = cur.rowcount == 1
     if not updated:
-        campaign = get_campaign_by_id(campaign_id, include_recipients=False)
+        campaign = get_campaign_by_id(hospital_id, campaign_id, include_recipients=False)
         raise APIError(
             f"Only draft, scheduled, or paused campaigns can be cancelled (current: '{campaign['status']}').",
             400,
         )
-    return get_campaign_by_id(campaign_id)
+    return get_campaign_by_id(hospital_id, campaign_id)
 
 
-def delete_campaign(campaign_id):
-    """Delete a draft or cancelled campaign."""
-    campaign = get_campaign_by_id(campaign_id, include_recipients=False)
+def delete_campaign(hospital_id, campaign_id):
+    """Delete a draft or cancelled campaign strictly within hospital_id."""
+    campaign = get_campaign_by_id(hospital_id, campaign_id, include_recipients=False)
     if campaign["status"] not in {"draft", "cancelled"}:
         raise APIError("Only draft or cancelled campaigns can be deleted.", 409)
     with db_cursor(commit=True) as cur:
-        cur.execute("DELETE FROM campaigns WHERE id = %s", (campaign_id,))
+        cur.execute("DELETE FROM campaigns WHERE id = %s AND hospital_id = %s", (campaign_id, hospital_id))

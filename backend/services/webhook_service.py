@@ -45,15 +45,17 @@ def process_status_event(status_obj):
     with db_cursor(commit=True) as cur:
         cur.execute(
             """
-            SELECT id, campaign_id, patient_id, delivery_status
-            FROM campaign_recipients
-            WHERE whatsapp_message_id = %s
+            SELECT cr.id, cr.campaign_id, cr.patient_id, cr.delivery_status, c.hospital_id
+            FROM campaign_recipients cr
+            JOIN campaigns c ON cr.campaign_id = c.id
+            WHERE cr.whatsapp_message_id = %s
             LIMIT 1
             """,
             (wamid,),
         )
         recipient = cur.fetchone()
 
+        hospital_id = recipient["hospital_id"] if recipient else None
         campaign_id = recipient["campaign_id"] if recipient else None
         recipient_id = recipient["id"] if recipient else None
         patient_id = recipient["patient_id"] if recipient else None
@@ -87,11 +89,12 @@ def process_status_event(status_obj):
         cur.execute(
             """
             INSERT INTO message_logs
-                (campaign_id, recipient_id, patient_id, whatsapp_message_id,
+                (hospital_id, campaign_id, recipient_id, patient_id, whatsapp_message_id,
                  direction, event_type, status, payload_json)
-            VALUES (%s, %s, %s, %s, 'webhook_status', %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, 'webhook_status', %s, %s, %s)
             """,
             (
+                hospital_id,
                 campaign_id,
                 recipient_id,
                 patient_id,
@@ -119,15 +122,17 @@ def process_inbound_message(message_obj):
     is_opt_out = normalized_text in Config.WEBHOOK_OPT_OUT_KEYWORDS
     is_opt_in = normalized_text in Config.WEBHOOK_OPT_IN_KEYWORDS
     patient_id = None
+    hospital_id = None
 
     with db_cursor(commit=True) as cur:
         cur.execute(
-            "SELECT id, consent_status FROM patients WHERE phone_number = %s AND deleted_at IS NULL LIMIT 1",
+            "SELECT id, hospital_id, consent_status FROM patients WHERE phone_number = %s AND deleted_at IS NULL LIMIT 1",
             (normalized_phone,),
         )
         patient = cur.fetchone()
         if patient:
             patient_id = patient["id"]
+            hospital_id = patient["hospital_id"]
             if is_opt_out and patient["consent_status"] != "opted_out":
                 cur.execute(
                     """
@@ -147,6 +152,7 @@ def process_inbound_message(message_obj):
                     source="whatsapp_webhook",
                     reason=f"Inbound reply: {text_body[:100]}",
                     changed_by=None,
+                    hospital_id=hospital_id,
                 )
             elif is_opt_in and patient["consent_status"] != "opted_in":
                 cur.execute(
@@ -167,6 +173,7 @@ def process_inbound_message(message_obj):
                     source="whatsapp_webhook",
                     reason=f"Inbound reply: {text_body[:100]}",
                     changed_by=None,
+                    hospital_id=hospital_id,
                 )
 
         if is_opt_out:
@@ -179,10 +186,10 @@ def process_inbound_message(message_obj):
         cur.execute(
             """
             INSERT INTO message_logs
-                (patient_id, whatsapp_message_id, direction, event_type, status, payload_json)
-            VALUES (%s, %s, 'inbound', %s, 'received', %s)
+                (hospital_id, patient_id, whatsapp_message_id, direction, event_type, status, payload_json)
+            VALUES (%s, %s, %s, 'inbound', %s, 'received', %s)
             """,
-            (patient_id, wamid, event_type, json.dumps(message_obj)),
+            (hospital_id, patient_id, wamid, event_type, json.dumps(message_obj)),
         )
     return {"patient_id": patient_id, "event_type": event_type}
 
@@ -208,10 +215,10 @@ def process_whatsapp_webhook_payload(payload):
     }
 
 
-def list_message_logs(campaign_id=None, direction=None, limit=50):
-    """Fetch recent message_logs entries with optional campaign/direction filter."""
-    where_clauses = []
-    params = []
+def list_message_logs(hospital_id, campaign_id=None, direction=None, limit=50):
+    """Fetch recent message_logs entries strictly scoped to hospital_id."""
+    where_clauses = ["ml.hospital_id = %s"]
+    params = [hospital_id]
 
     if campaign_id is not None:
         where_clauses.append("ml.campaign_id = %s")

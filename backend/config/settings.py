@@ -102,6 +102,30 @@ class Config:
     CAMPAIGN_DISPATCH_BACKOFF_SECONDS = float(os.getenv("CAMPAIGN_DISPATCH_BACKOFF_SECONDS", "0.5"))
     CAMPAIGN_DISPATCH_RATE_DELAY_SECONDS = float(os.getenv("CAMPAIGN_DISPATCH_RATE_DELAY_SECONDS", "0.02"))
 
+    # Private document storage (outside publicly served frontend directory)
+    PRIVATE_STORAGE_DIR = Path(
+        os.getenv("PRIVATE_STORAGE_DIR", str(BASE_DIR / "private_storage"))
+    ).resolve()
+    MAX_DOCUMENT_BYTES = int(os.getenv("MAX_DOCUMENT_BYTES", str(5 * 1024 * 1024)))
+
+    # Optional SMTP Email Delivery (used for email verification & password resets)
+    SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
+    SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+    SMTP_USER = os.getenv("SMTP_USER", "").strip()
+    SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "").strip()
+    SMTP_FROM_EMAIL = os.getenv("SMTP_FROM_EMAIL", "").strip()
+    SMTP_USE_TLS = os.getenv("SMTP_USE_TLS", "true").strip().lower() == "true"
+    APP_BASE_URL = os.getenv("APP_BASE_URL", "http://localhost:5173").rstrip("/")
+    EMAIL_VERIFICATION_TTL_HOURS = int(os.getenv("EMAIL_VERIFICATION_TTL_HOURS", "24"))
+    PASSWORD_RESET_TTL_MINUTES = int(os.getenv("PASSWORD_RESET_TTL_MINUTES", "30"))
+
+    @classmethod
+    def is_email_configured(cls, app_config=None):
+        cfg = app_config or {}
+        host = str(cfg.get("SMTP_HOST", cls.SMTP_HOST) or "").strip()
+        sender = str(cfg.get("SMTP_FROM_EMAIL", cls.SMTP_FROM_EMAIL) or "").strip()
+        return bool(host and sender)
+
     @classmethod
     def is_production(cls, app_config=None):
         env = (app_config or {}).get("FLASK_ENV", cls.FLASK_ENV)

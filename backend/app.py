@@ -6,7 +6,10 @@ from config.settings import Config
 from routes.analytics_routes import analytics_bp
 from routes.auth_routes import auth_bp
 from routes.campaign_routes import campaign_bp
+from routes.hospital_routes import hospital_bp
+from routes.legal_routes import legal_bp
 from routes.patient_routes import patient_bp
+from routes.platform_routes import platform_bp
 from routes.system_routes import system_bp
 from routes.template_routes import template_bp
 from routes.webhook_routes import webhook_bp
@@ -82,6 +85,9 @@ def create_app(start_scheduler=False, config_overrides=None):
     app.register_blueprint(template_bp)
     app.register_blueprint(whatsapp_bp)
     app.register_blueprint(campaign_bp)
+    app.register_blueprint(hospital_bp)
+    app.register_blueprint(platform_bp)
+    app.register_blueprint(legal_bp)
     app.register_blueprint(webhook_bp)
     app.register_blueprint(analytics_bp)
 

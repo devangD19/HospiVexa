@@ -4,8 +4,10 @@ import AnalyticsView from './components/AnalyticsView';
 import CampaignsView from './components/CampaignsView';
 import DashboardView from './components/DashboardView';
 import HospiBotPlaceholderView from './components/HospiBotPlaceholderView';
+import HospitalOnboardingView from './components/HospitalOnboardingView';
 import {
   BrandLogo,
+  IconBook,
   IconChart,
   IconDashboard,
   IconFileText,
@@ -15,47 +17,109 @@ import {
   IconMessageCircle,
   IconSend,
   IconSettings,
+  IconShield,
   IconUsers,
 } from './components/Icons';
+import LegalPageView from './components/LegalPageView';
 import LoginView from './components/LoginView';
 import LogsView from './components/LogsView';
 import PatientsView from './components/PatientsView';
+import PlatformAdminView from './components/PlatformAdminView';
 import SettingsView from './components/SettingsView';
 import TemplatesView from './components/TemplatesView';
-import { getRoleLabel } from './utils/roles';
+import { getRoleLabel, isPlatformAdmin, isVerifiedHospitalUser } from './utils/roles';
 
-const NAV_GROUPS = [
-  {
-    label: 'Operations',
-    items: [
-      { id: 'dashboard', label: 'Overview', subtitle: 'Hospital communication summary', icon: IconDashboard },
-      { id: 'patients', label: 'Patient Contacts', subtitle: 'Directory, consent & CSV imports', icon: IconUsers },
-      { id: 'templates', label: 'Message Templates', subtitle: 'WhatsApp-compatible approved templates', icon: IconFileText },
-      { id: 'campaigns', label: 'Campaigns', subtitle: 'Audience targeting & scheduled dispatch', icon: IconSend },
-    ],
-  },
-  {
-    label: 'Insights & Logs',
-    items: [
-      { id: 'analytics', label: 'Analytics & Reports', subtitle: 'Delivery, read & consent performance', icon: IconChart },
-      { id: 'logs', label: 'Delivery Logs', subtitle: 'Outbound attempts, webhooks & opt-outs', icon: IconList },
-    ],
-  },
-  {
-    label: 'Assistant',
-    items: [
-      { id: 'hospibot', label: 'HospiBot', subtitle: 'Hospital knowledge assistant (preview)', icon: IconMessageCircle, tag: 'Soon' },
-    ],
-  },
-  {
-    label: 'Administration',
-    items: [
-      { id: 'settings', label: 'Settings', subtitle: 'WhatsApp integration & account security', icon: IconSettings },
-    ],
-  },
-];
+function buildNavGroups(admin) {
+  if (isPlatformAdmin(admin)) {
+    return [
+      {
+        label: 'Platform Governance',
+        items: [
+          { id: 'platform_verification', label: 'Hospital Verification', subtitle: 'Review onboarding applications & documents', icon: IconShield },
+        ],
+      },
+      {
+        label: 'Legal & Policies',
+        items: [
+          { id: 'legal_terms', label: 'Terms of Service', subtitle: 'Draft terms for review', icon: IconBook },
+          { id: 'legal_privacy', label: 'Privacy Policy', subtitle: 'Draft privacy policy', icon: IconBook },
+          { id: 'legal_responsibility', label: 'Hospital Responsibility', subtitle: 'Draft accountability policy', icon: IconBook },
+        ],
+      },
+      {
+        label: 'Administration',
+        items: [
+          { id: 'settings', label: 'Settings', subtitle: 'Account & platform security', icon: IconSettings },
+        ],
+      },
+    ];
+  }
 
-const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
+  if (!isVerifiedHospitalUser(admin)) {
+    return [
+      {
+        label: 'Hospital Onboarding',
+        items: [
+          { id: 'onboarding_status', label: 'Application Status', subtitle: 'Track verification progress', icon: IconShield },
+          { id: 'onboarding_profile', label: 'Hospital Profile', subtitle: 'Details, legal info & representative', icon: IconFileText },
+          { id: 'onboarding_documents', label: 'Documents', subtitle: 'Private licence & certificate uploads', icon: IconList },
+        ],
+      },
+      {
+        label: 'Legal & Policies',
+        items: [
+          { id: 'legal_terms', label: 'Terms of Service', subtitle: 'Draft terms for review', icon: IconBook },
+          { id: 'legal_privacy', label: 'Privacy Policy', subtitle: 'Draft privacy policy', icon: IconBook },
+          { id: 'legal_responsibility', label: 'Hospital Responsibility', subtitle: 'Draft accountability policy', icon: IconBook },
+        ],
+      },
+      {
+        label: 'Account',
+        items: [
+          { id: 'settings', label: 'Settings', subtitle: 'Password & account details', icon: IconSettings },
+        ],
+      },
+    ];
+  }
+
+  return [
+    {
+      label: 'Operations',
+      items: [
+        { id: 'dashboard', label: 'Overview', subtitle: 'Hospital communication summary', icon: IconDashboard },
+        { id: 'patients', label: 'Patient Contacts', subtitle: 'Directory, consent & CSV imports', icon: IconUsers },
+        { id: 'templates', label: 'Message Templates', subtitle: 'WhatsApp-compatible approved templates', icon: IconFileText },
+        { id: 'campaigns', label: 'Campaigns', subtitle: 'Audience targeting & scheduled dispatch', icon: IconSend },
+      ],
+    },
+    {
+      label: 'Insights & Logs',
+      items: [
+        { id: 'analytics', label: 'Analytics & Reports', subtitle: 'Delivery, read & consent performance', icon: IconChart },
+        { id: 'logs', label: 'Delivery Logs', subtitle: 'Outbound attempts, webhooks & opt-outs', icon: IconList },
+      ],
+    },
+    {
+      label: 'Assistant',
+      items: [
+        { id: 'hospibot', label: 'HospiBot', subtitle: 'Hospital knowledge assistant (preview)', icon: IconMessageCircle, tag: 'Soon' },
+      ],
+    },
+    {
+      label: 'Hospital & Legal',
+      items: [
+        { id: 'onboarding_status', label: 'Hospital Profile', subtitle: 'Profile, documents & verification', icon: IconShield },
+        { id: 'settings', label: 'Settings', subtitle: 'Team roles, WhatsApp & security', icon: IconSettings },
+      ],
+    },
+  ];
+}
+
+function getInitialTab(user) {
+  if (isPlatformAdmin(user)) return 'platform_verification';
+  if (!isVerifiedHospitalUser(user)) return 'onboarding_status';
+  return 'dashboard';
+}
 
 function getInitials(name) {
   return (name || 'HA')
@@ -74,6 +138,8 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [waConfigured, setWaConfigured] = useState(null);
   const [sessionNotice, setSessionNotice] = useState('');
+  const [onboardingNotice, setOnboardingNotice] = useState('');
+  const [publicLegalDoc, setPublicLegalDoc] = useState('');
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -93,6 +159,7 @@ export default function App() {
           try {
             const me = await api.getMe();
             setAdmin(me.admin);
+            setActiveTab(getInitialTab(me.admin));
           } catch {
             setStoredToken('');
           }
@@ -107,7 +174,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!admin) {
+    if (!admin || isPlatformAdmin(admin)) {
       setWaConfigured(null);
       return;
     }
@@ -117,12 +184,14 @@ export default function App() {
       .catch(() => setWaConfigured(false));
   }, [admin]);
 
-  function handleAuthenticated(token, adminUser) {
+  function handleAuthenticated(token, adminUser, emailNotice = '') {
     setStoredToken(token);
     setAdmin(adminUser);
     setInitialized(true);
     setSessionNotice('');
-    setActiveTab('dashboard');
+    setOnboardingNotice(emailNotice || '');
+    setPublicLegalDoc('');
+    setActiveTab(getInitialTab(adminUser));
   }
 
   async function handleLogout(notice = '') {
@@ -134,6 +203,7 @@ export default function App() {
     setStoredToken('');
     setAdmin(null);
     setSidebarOpen(false);
+    setOnboardingNotice('');
     setSessionNotice(typeof notice === 'string' ? notice : '');
   }
 
@@ -147,9 +217,19 @@ export default function App() {
       <div className="auth-main" style={{ minHeight: '100vh' }}>
         <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '18px 24px' }}>
           <BrandLogo size={26} />
-          <span className="muted" style={{ fontSize: 13.5 }}>Loading Hospivexa administration portal…</span>
+          <span className="muted" style={{ fontSize: 13.5 }}>Loading Hospivexa workspace…</span>
         </div>
       </div>
+    );
+  }
+
+  if (publicLegalDoc) {
+    return (
+      <LegalPageView
+        documentType={publicLegalDoc}
+        standalone
+        onBack={() => setPublicLegalDoc('')}
+      />
     );
   }
 
@@ -158,12 +238,17 @@ export default function App() {
       <LoginView
         initialized={initialized}
         onAuthenticated={handleAuthenticated}
+        onOpenLegal={(docType) => setPublicLegalDoc(docType)}
         sessionNotice={sessionNotice}
       />
     );
   }
 
-  const currentNav = ALL_NAV_ITEMS.find((n) => n.id === activeTab) || ALL_NAV_ITEMS[0];
+  const navGroups = buildNavGroups(admin);
+  const allNavItems = navGroups.flatMap((g) => g.items);
+  const currentNav = allNavItems.find((n) => n.id === activeTab) || allNavItems[0];
+  const platformUser = isPlatformAdmin(admin);
+  const verifiedHospital = isVerifiedHospitalUser(admin);
 
   return (
     <div className="app-shell">
@@ -178,12 +263,14 @@ export default function App() {
           <BrandLogo size={30} />
           <div>
             <div className="brand-wordmark">Hospivexa</div>
-            <div className="brand-tagline">Patient Communication</div>
+            <div className="brand-tagline">
+              {platformUser ? 'Platform Administration' : admin.hospital_name || 'Hospital Workspace'}
+            </div>
           </div>
         </div>
 
         <nav>
-          {NAV_GROUPS.map((group) => (
+          {navGroups.map((group) => (
             <div className="sidebar-section" key={group.label}>
               <div className="sidebar-section-label">{group.label}</div>
               <div className="nav-list">
@@ -244,35 +331,66 @@ export default function App() {
               <IconMenu size={16} />
             </button>
             <div>
-              <h1 className="topbar-title">{currentNav.label}</h1>
+              <h1 className="topbar-title">{currentNav?.label || 'Hospivexa'}</h1>
             </div>
-            <span className="topbar-subtitle">· {currentNav.subtitle}</span>
+            <span className="topbar-subtitle">· {currentNav?.subtitle || ''}</span>
           </div>
 
           <div className="topbar-right">
-            <span className="status-pill" title="Meta WhatsApp Business Cloud API status">
-              <span
-                className={`status-dot ${
-                  waConfigured === null ? '' : waConfigured ? 'online' : 'pending'
-                }`}
-              />
-              {waConfigured === null
-                ? 'Checking API'
-                : waConfigured
-                ? 'WhatsApp Connected'
-                : 'WhatsApp Pending Setup'}
-            </span>
+            {platformUser ? (
+              <span className="status-pill">
+                <span className="status-dot online" />
+                Platform Admin
+              </span>
+            ) : !verifiedHospital ? (
+              <span className="status-pill">
+                <span className="status-dot pending" />
+                {String(admin.hospital_verification_status || 'pending').replaceAll('_', ' ')}
+              </span>
+            ) : (
+              <span className="status-pill" title="Meta WhatsApp Business Cloud API status">
+                <span
+                  className={`status-dot ${
+                    waConfigured === null ? '' : waConfigured ? 'online' : 'pending'
+                  }`}
+                />
+                {waConfigured === null
+                  ? 'Checking API'
+                  : waConfigured
+                  ? 'WhatsApp Connected'
+                  : 'WhatsApp Pending Setup'}
+              </span>
+            )}
           </div>
         </header>
 
         <main className="content">
-          {activeTab === 'dashboard' && <DashboardView onNavigate={handleSelectTab} />}
-          {activeTab === 'patients' && <PatientsView admin={admin} />}
-          {activeTab === 'templates' && <TemplatesView admin={admin} />}
-          {activeTab === 'campaigns' && <CampaignsView admin={admin} />}
-          {activeTab === 'analytics' && <AnalyticsView />}
-          {activeTab === 'logs' && <LogsView />}
-          {activeTab === 'hospibot' && <HospiBotPlaceholderView />}
+          {activeTab === 'platform_verification' && platformUser && <PlatformAdminView />}
+          {activeTab === 'dashboard' && verifiedHospital && <DashboardView onNavigate={handleSelectTab} />}
+          {activeTab === 'patients' && verifiedHospital && <PatientsView admin={admin} />}
+          {activeTab === 'templates' && verifiedHospital && <TemplatesView admin={admin} />}
+          {activeTab === 'campaigns' && verifiedHospital && <CampaignsView admin={admin} />}
+          {activeTab === 'analytics' && verifiedHospital && <AnalyticsView />}
+          {activeTab === 'logs' && verifiedHospital && <LogsView />}
+          {activeTab === 'hospibot' && verifiedHospital && <HospiBotPlaceholderView />}
+          {(activeTab === 'onboarding_status' ||
+            activeTab === 'onboarding_profile' ||
+            activeTab === 'onboarding_documents') && !platformUser && (
+            <HospitalOnboardingView
+              admin={admin}
+              emailNotice={onboardingNotice}
+              initialSection={
+                activeTab === 'onboarding_profile'
+                  ? 'profile'
+                  : activeTab === 'onboarding_documents'
+                  ? 'documents'
+                  : 'status'
+              }
+            />
+          )}
+          {activeTab === 'legal_terms' && <LegalPageView documentType="terms_of_service" />}
+          {activeTab === 'legal_privacy' && <LegalPageView documentType="privacy_policy" />}
+          {activeTab === 'legal_responsibility' && <LegalPageView documentType="hospital_responsibility_policy" />}
           {activeTab === 'settings' && (
             <SettingsView
               admin={admin}
@@ -284,6 +402,19 @@ export default function App() {
               }}
             />
           )}
+
+          <footer style={{ marginTop: 24, paddingTop: 14, borderTop: '1px solid var(--border-subtle)', display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 12, color: 'var(--text-muted)' }}>
+            <span>Hospivexa Hospital Communication Platform</span>
+            <button type="button" onClick={() => setPublicLegalDoc('terms_of_service')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-muted)', textDecoration: 'underline', cursor: 'pointer', fontSize: 12 }}>
+              Terms of Service
+            </button>
+            <button type="button" onClick={() => setPublicLegalDoc('privacy_policy')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-muted)', textDecoration: 'underline', cursor: 'pointer', fontSize: 12 }}>
+              Privacy Policy
+            </button>
+            <button type="button" onClick={() => setPublicLegalDoc('hospital_responsibility_policy')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-muted)', textDecoration: 'underline', cursor: 'pointer', fontSize: 12 }}>
+              Hospital Responsibility Policy
+            </button>
+          </footer>
         </main>
       </div>
     </div>

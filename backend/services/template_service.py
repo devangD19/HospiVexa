@@ -69,10 +69,10 @@ def render_template_text(text, variables):
     return PLACEHOLDER_REGEX.sub(_replace, text)
 
 
-def list_templates(search=None, category=None, approval_status=None):
-    """Return WhatsApp templates filtered by optional search, category, and status."""
-    where_clauses = []
-    params = []
+def list_templates(hospital_id, search=None, category=None, approval_status=None):
+    """Return WhatsApp templates strictly scoped to hospital_id."""
+    where_clauses = ["hospital_id = %s"]
+    params = [hospital_id]
 
     if search:
         term = f"%{search.strip()}%"
@@ -110,17 +110,20 @@ def list_templates(search=None, category=None, approval_status=None):
         return cur.fetchall()
 
 
-def get_template_by_id(template_id):
-    """Fetch a single template by ID."""
+def get_template_by_id(hospital_id, template_id):
+    """Fetch a single template by ID strictly within hospital_id."""
     with db_cursor() as cur:
-        cur.execute("SELECT * FROM whatsapp_templates WHERE id = %s", (template_id,))
+        cur.execute(
+            "SELECT * FROM whatsapp_templates WHERE id = %s AND hospital_id = %s",
+            (template_id, hospital_id),
+        )
         tpl = cur.fetchone()
     if not tpl:
         raise APIError("WhatsApp template not found.", 404)
     return tpl
 
 
-def create_template(data, admin_id, actor_role="admin"):
+def create_template(hospital_id, data, admin_id, actor_role="admin"):
     """Create a WhatsApp message template (defaults to DRAFT)."""
     name = validate_template_name(data.get("name"))
     category = (data.get("category") or "UTILITY").strip().upper()
@@ -150,12 +153,13 @@ def create_template(data, admin_id, actor_role="admin"):
             cur.execute(
                 """
                 INSERT INTO whatsapp_templates
-                    (name, category, language_code, header_text, body_text, footer_text,
+                    (hospital_id, name, category, language_code, header_text, body_text, footer_text,
                      variable_count, header_variable_count, body_variable_count,
                      meta_template_id, approval_status, created_by)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
+                    hospital_id,
                     name,
                     category,
                     language_code,
@@ -177,12 +181,12 @@ def create_template(data, admin_id, actor_role="admin"):
             409,
         ) from exc
 
-    return get_template_by_id(template_id)
+    return get_template_by_id(hospital_id, template_id)
 
 
-def update_template(template_id, data, actor_role="admin"):
-    """Update an existing WhatsApp template."""
-    existing = get_template_by_id(template_id)
+def update_template(hospital_id, template_id, data, actor_role="admin"):
+    """Update an existing WhatsApp template strictly within hospital_id."""
+    existing = get_template_by_id(hospital_id, template_id)
 
     name = validate_template_name(data["name"]) if "name" in data else existing["name"]
     category = (data.get("category") or existing["category"]).strip().upper()
@@ -238,7 +242,7 @@ def update_template(template_id, data, actor_role="admin"):
                     body_variable_count = %s,
                     meta_template_id = %s,
                     approval_status = %s
-                WHERE id = %s
+                WHERE id = %s AND hospital_id = %s
                 """,
                 (
                     name,
@@ -253,6 +257,7 @@ def update_template(template_id, data, actor_role="admin"):
                     meta_template_id,
                     approval_status,
                     template_id,
+                    hospital_id,
                 ),
             )
     except IntegrityError as exc:
@@ -261,15 +266,18 @@ def update_template(template_id, data, actor_role="admin"):
             409,
         ) from exc
 
-    return get_template_by_id(template_id)
+    return get_template_by_id(hospital_id, template_id)
 
 
-def delete_template(template_id):
+def delete_template(hospital_id, template_id):
     """Delete a template if not referenced by existing campaigns."""
-    get_template_by_id(template_id)
+    get_template_by_id(hospital_id, template_id)
     try:
         with db_cursor(commit=True) as cur:
-            cur.execute("DELETE FROM whatsapp_templates WHERE id = %s", (template_id,))
+            cur.execute(
+                "DELETE FROM whatsapp_templates WHERE id = %s AND hospital_id = %s",
+                (template_id, hospital_id),
+            )
     except IntegrityError as exc:
         raise APIError(
             "Cannot delete this template because it is already used by one or more campaigns.",

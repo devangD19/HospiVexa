@@ -1,7 +1,7 @@
 from flask import Blueprint, Response, jsonify, request
 
 from config.settings import Config
-from services.auth_service import require_auth
+from services.auth_service import require_hospital_access
 from services.errors import APIError
 from services.validation import parse_positive_int
 from services.webhook_service import list_message_logs, process_whatsapp_webhook_payload
@@ -43,9 +43,9 @@ def receive_whatsapp_webhook():
 
 
 @webhook_bp.route("/logs", methods=["GET"])
-@require_auth()
+@require_hospital_access()
 def get_webhook_and_message_logs():
-    """List recent outbound, webhook status, and inbound message logs."""
+    """List recent outbound, webhook status, and inbound logs strictly scoped to the hospital."""
     campaign_id = parse_positive_int(request.args.get("campaign_id"), "campaign_id")
     direction = request.args.get("direction")
     if direction:
@@ -56,5 +56,10 @@ def get_webhook_and_message_logs():
                 400,
             )
     limit = parse_positive_int(request.args.get("limit"), "limit", default=50, max_value=200)
-    logs = list_message_logs(campaign_id=campaign_id, direction=direction, limit=limit)
+    logs = list_message_logs(
+        hospital_id=g.hospital_id,
+        campaign_id=campaign_id,
+        direction=direction,
+        limit=limit,
+    )
     return jsonify({"logs": logs}), 200

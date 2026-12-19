@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { api } from '../api/client';
 import ForgotPasswordView from './ForgotPasswordView';
+import HospitalRegisterView from './HospitalRegisterView';
 import { BrandLogo, IconAlert, IconFileText, IconSend, IconShield } from './Icons';
 
-export default function LoginView({ initialized, onAuthenticated, sessionNotice = '' }) {
+export default function LoginView({ initialized, onAuthenticated, onOpenLegal, sessionNotice = '' }) {
   const [mode, setMode] = useState(initialized ? 'login' : 'register');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -45,15 +46,15 @@ export default function LoginView({ initialized, onAuthenticated, sessionNotice 
           </h2>
           <p className="auth-aside-copy">
             Coordinate patient outreach, consent records, approved WhatsApp templates, and
-            delivery reporting from one calm administrative workspace.
+            delivery reporting inside isolated, verified hospital workspaces.
           </p>
 
           <div className="auth-pillars">
             <div className="auth-pillar">
               <IconShield size={17} />
               <div>
-                <strong>Consent &amp; Opt-Out Integrity</strong>
-                New contacts default to pending until verified opt-in, with immutable audit history.
+                <strong>Verified Multi-Hospital Workspaces</strong>
+                Each hospital completes profile review and document verification with isolated data access.
               </div>
             </div>
             <div className="auth-pillar">
@@ -66,20 +67,28 @@ export default function LoginView({ initialized, onAuthenticated, sessionNotice 
             <div className="auth-pillar">
               <IconSend size={17} />
               <div>
-                <strong>Role-Based Hospital Workspace</strong>
-                Dedicated access levels for Super Admin, Hospital Admin, Campaign Manager, and Viewer / Staff.
+                <strong>Role-Based Hospital Access</strong>
+                Dedicated permissions for Platform Admin, Hospital Admin, Campaign Manager, and Viewer / Staff.
               </div>
             </div>
           </div>
         </div>
 
-        <div className="auth-footnote">
-          Hospital communication system · Non-diagnostic · Authorized accounts only
+        <div className="auth-footnote" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => onOpenLegal('terms_of_service')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-muted)', textDecoration: 'underline', cursor: 'pointer', fontSize: 12 }}>
+            Terms of Service
+          </button>
+          <button type="button" onClick={() => onOpenLegal('privacy_policy')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-muted)', textDecoration: 'underline', cursor: 'pointer', fontSize: 12 }}>
+            Privacy Policy
+          </button>
+          <button type="button" onClick={() => onOpenLegal('hospital_responsibility_policy')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-muted)', textDecoration: 'underline', cursor: 'pointer', fontSize: 12 }}>
+            Hospital Responsibility Policy
+          </button>
         </div>
       </aside>
 
       <main className="auth-main">
-        <div className="auth-card">
+        <div className="auth-card" style={{ maxWidth: mode === 'hospital_register' ? 520 : 410 }}>
           {mode === 'forgot' ? (
             <ForgotPasswordView
               initialEmail={email}
@@ -88,13 +97,22 @@ export default function LoginView({ initialized, onAuthenticated, sessionNotice 
                 setMode('login');
               }}
             />
+          ) : mode === 'hospital_register' ? (
+            <HospitalRegisterView
+              onRegistered={(token, user, emailNotice) => onAuthenticated(token, user, emailNotice)}
+              onBackToLogin={() => {
+                setError('');
+                setMode('login');
+              }}
+              onOpenLegal={onOpenLegal}
+            />
           ) : (
             <>
               <div style={{ marginBottom: 20 }}>
-                <h1>{mode === 'register' ? 'Initial Super Admin Setup' : 'Sign in to Hospivexa'}</h1>
+                <h1>{mode === 'register' ? 'Initial Platform Admin Setup' : 'Sign in to Hospivexa'}</h1>
                 <p className="muted" style={{ margin: 0 }}>
                   {mode === 'register'
-                    ? 'No administrator exists yet. Create the primary account to initialize this workspace.'
+                    ? 'No administrator exists yet. Create the primary Platform Admin account to initialize Hospivexa.'
                     : 'Access your hospital communication workspace using your registered account.'}
                 </p>
               </div>
@@ -194,13 +212,30 @@ export default function LoginView({ initialized, onAuthenticated, sessionNotice 
                   {loading
                     ? 'Signing in…'
                     : mode === 'register'
-                    ? 'Create Super Admin Account'
+                    ? 'Create Platform Admin Account'
                     : 'Sign In'}
                 </button>
               </form>
 
-              {!initialized && (
+              {mode === 'login' && (
                 <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border-subtle)', textAlign: 'center' }}>
+                  <span className="muted" style={{ marginRight: 6 }}>New hospital?</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ color: 'var(--sage)', fontWeight: 600 }}
+                    onClick={() => {
+                      setError('');
+                      setMode('hospital_register');
+                    }}
+                  >
+                    Register a Hospital
+                  </button>
+                </div>
+              )}
+
+              {!initialized && (
+                <div style={{ marginTop: 10, textAlign: 'center' }}>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"

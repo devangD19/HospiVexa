@@ -11,13 +11,22 @@ from services.auth_service import (
     create_access_token,
     get_current_admin_from_header,
     hash_password,
+    load_admin_with_hospital,
     require_auth,
     revoke_token,
     serialize_admin,
     verify_password,
 )
+from services.email_service import is_email_configured, send_email
 from services.errors import APIError
+from services.hospital_service import validate_password_strength
 from services.rate_limiter import get_client_ip, rate_limit
+from services.token_service import (
+    consume_email_verification_token,
+    consume_password_reset_token,
+    create_email_verification_token,
+    create_password_reset_token,
+)
 from services.validation import validate_email, validate_required_fields
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
@@ -32,20 +41,62 @@ def _login_rate_key():
 
 @auth_bp.route("/status", methods=["GET"])
 def auth_status():
-    """Report initialization status and honest auth feature availability."""
+    """Report initialization status and honest auth/email/isolation flags."""
+    email_ready = is_email_configured()
     with db_cursor() as cur:
         cur.execute("SELECT COUNT(*) AS admin_count FROM admins")
         row = cur.fetchone()
     return jsonify({
         "initialized": row["admin_count"] > 0,
-        "password_reset_available": False,
-        "email_configured": False,
-        "multi_hospital_isolation": False,
+        "password_reset_available": email_ready,
+        "email_configured": email_ready,
+        "multi_hospital_isolation": True,
         "roles": [
             {"value": code, "label": label}
             for code, label in ROLE_LABELS.items()
         ],
     }), 200
+
+
+@auth_bp.route("/verify-email", methods=["POST"])
+@rate_limit("auth_verify_email", 20, 600)
+def verify_email():
+    """Consume a single-use expiring email verification token."""
+    data = request.get_json(silent=True)
+    validate_required_fields(data, ["token"])
+    user_id = consume_email_verification_token(data["token"])
+    if not user_id:
+        raise APIError("Verification link is invalid or has expired.", 400)
+    log_admin_action(user_id, "auth.email_verified", resource_type="admin", resource_id=user_id)
+    return jsonify({"message": "Email verified successfully. You may continue onboarding."}), 200
+
+
+@auth_bp.route("/resend-verification", methods=["POST"])
+@require_auth()
+@rate_limit("auth_resend_verify", 5, 600)
+def resend_verification():
+    """Regenerate and send email verification token if SMTP is configured."""
+    user = g.current_admin
+    if user.get("email_verified"):
+        return jsonify({"message": "Email is already verified.", "email_sent": False}), 200
+
+    raw_token, _ = create_email_verification_token(user["id"])
+    verify_url = f"{Config.APP_BASE_URL}/verify-email?token={raw_token}"
+    result = send_email(
+        to_email=user["email"],
+        subject="Verify your Hospivexa account email",
+        body_text=(
+            f"Hello {user['full_name']},\n\n"
+            f"Please verify your email address using this single-use link:\n{verify_url}\n"
+        ),
+    )
+    if not result.get("sent"):
+        raise APIError(
+            "SMTP email delivery is not configured on this server. No verification email has been sent.",
+            503,
+            {"reason": result.get("reason", "smtp_not_configured")},
+        )
+    return jsonify({"message": "Verification email sent.", "email_sent": True}), 200
 
 
 @auth_bp.route("/forgot-password", methods=["POST"])
@@ -55,28 +106,71 @@ def auth_status():
     Config.REGISTER_RATE_LIMIT_WINDOW_SECONDS,
 )
 def forgot_password():
-    """Validate recovery request without enumerating users or faking email delivery.
+    """Secure, non-enumerating forgot-password endpoint.
 
-    No SMTP/email infrastructure is configured in this deployment, so this endpoint
-    honestly reports HTTP 503 instead of pretending a reset email or OTP was sent.
+    Honest behavior: returns 503 if SMTP email infrastructure is unconfigured.
     """
     data = request.get_json(silent=True)
     validate_required_fields(data, ["email"])
-    validate_email(data["email"])
+    email = validate_email(data["email"])
 
-    # Do NOT query the admins table (prevents user enumeration) and do NOT issue insecure shortcuts.
+    if not is_email_configured():
+        log_admin_action(None, "auth.password_reset_unavailable", resource_type="auth")
+        raise APIError(
+            "Automated password recovery is not enabled because email delivery (SMTP) "
+            "is not configured on this server. No reset email or OTP has been sent. "
+            "Please contact your Platform Admin or Hospital Admin.",
+            503,
+            {"reason": "email_infrastructure_unavailable"},
+        )
+
+    with db_cursor() as cur:
+        cur.execute("SELECT id, full_name, email, is_active FROM admins WHERE email = %s", (email,))
+        user = cur.fetchone()
+
+    if user and user["is_active"]:
+        raw_token, _ = create_password_reset_token(user["id"])
+        reset_url = f"{Config.APP_BASE_URL}/reset-password?token={raw_token}"
+        send_email(
+            to_email=user["email"],
+            subject="Hospivexa password reset request",
+            body_text=(
+                f"Hello {user['full_name']},\n\n"
+                f"Use this single-use link (expires in {Config.PASSWORD_RESET_TTL_MINUTES} minutes) "
+                f"to reset your password:\n{reset_url}\n\n"
+                "If you did not request this, you can safely ignore this email."
+            ),
+        )
+
+    # Generic response prevents user enumeration
+    return jsonify({
+        "message": "If an active account matches that email, a password reset link has been sent."
+    }), 200
+
+
+@auth_bp.route("/reset-password", methods=["POST"])
+@rate_limit("auth_reset_password", 10, 600)
+def reset_password():
+    """Consume a valid expiring single-use reset token and revoke all existing sessions."""
+    data = request.get_json(silent=True)
+    validate_required_fields(data, ["token", "new_password"])
+    validate_password_strength(data["new_password"])
+    new_hash = hash_password(data["new_password"])
+
+    user_id = consume_password_reset_token(data["token"], new_hash)
+    if not user_id:
+        raise APIError("Password reset link is invalid or has expired.", 400)
+
     log_admin_action(
-        None,
-        "auth.password_reset_unavailable",
-        resource_type="auth",
+        user_id,
+        "auth.password_reset_completed",
+        resource_type="admin",
+        resource_id=user_id,
+        details={"sessions_revoked": True},
     )
-    raise APIError(
-        "Automated password recovery is not enabled because email delivery (SMTP/provider) "
-        "is not configured on this server. No reset email or OTP has been sent. "
-        "Please contact your hospital Super Admin to arrange an authorized credential update.",
-        503,
-        {"reason": "email_infrastructure_unavailable"},
-    )
+    return jsonify({
+        "message": "Password reset successfully. All previous sessions have been revoked; please sign in."
+    }), 200
 
 
 @auth_bp.route("/register", methods=["POST"])
@@ -86,11 +180,11 @@ def forgot_password():
     Config.REGISTER_RATE_LIMIT_WINDOW_SECONDS,
 )
 def register_admin():
-    """Create the first super_admin atomically, or subsequent accounts by authorized admins.
+    """Create the initial Platform Admin atomically, or invite hospital staff by authorized admins.
 
-    - super_admin may create any role (super_admin, admin, campaign_manager, staff).
-    - admin (Hospital Admin) may create ONLY campaign_manager or staff accounts.
-    - campaign_manager and staff may NOT create accounts.
+    Public hospitals MUST register via POST /api/hospitals/register instead.
+    - super_admin (Platform Admin): can create super_admin accounts (hospital_id=NULL).
+    - admin (Hospital Admin): can create ONLY campaign_manager or staff inside their own hospital_id.
     """
     data = request.get_json(silent=True)
     validate_required_fields(data, ["full_name", "email", "password"])
@@ -104,6 +198,7 @@ def register_admin():
     cur = conn.cursor(dictionary=True)
     lock_acquired = False
     actor_id = None
+    target_hospital_id = None
     try:
         cur.execute("SELECT GET_LOCK(%s, 10) AS acquired", (_FIRST_ADMIN_LOCK_NAME,))
         lock_row = cur.fetchone()
@@ -116,12 +211,14 @@ def register_admin():
 
         if admin_count == 0:
             role = "super_admin"
+            target_hospital_id = None
+            email_verified = True
         else:
             current_admin = get_current_admin_from_header()
             actor_id = current_admin["id"]
             actor_role = current_admin["role"]
             if actor_role not in {"super_admin", "admin"}:
-                raise APIError("Only a Super Admin or Hospital Admin can register new accounts.", 403)
+                raise APIError("Only authorized administrators can create new accounts.", 403)
 
             role = (data.get("role") or "staff").strip().lower()
             if role not in ALLOWED_ROLES:
@@ -129,11 +226,26 @@ def register_admin():
                     f"Invalid role. Allowed roles: {', '.join(sorted(ALLOWED_ROLES))}.",
                     400,
                 )
-            if actor_role == "admin" and role not in ADMIN_MANAGEABLE_ROLES:
-                raise APIError(
-                    "Hospital Admins may only create Campaign Manager or Viewer / Staff accounts.",
-                    403,
-                )
+
+            if actor_role == "super_admin":
+                if role != "super_admin":
+                    req_hid = data.get("hospital_id")
+                    if not req_hid:
+                        raise APIError("hospital_id is required when creating a hospital user.", 400)
+                    target_hospital_id = int(req_hid)
+                else:
+                    target_hospital_id = None
+                email_verified = True
+            else:
+                if role not in ADMIN_MANAGEABLE_ROLES:
+                    raise APIError(
+                        "Hospital Admins may only create Campaign Manager or Viewer / Staff accounts.",
+                        403,
+                    )
+                if not current_admin.get("hospital_id"):
+                    raise APIError("Your account is not associated with a hospital.", 403)
+                target_hospital_id = int(current_admin["hospital_id"])
+                email_verified = True
 
         password_hash = hash_password(data["password"])
 
@@ -144,22 +256,16 @@ def register_admin():
         try:
             cur.execute(
                 """
-                INSERT INTO admins (full_name, email, password_hash, role, is_active, token_version)
-                VALUES (%s, %s, %s, %s, TRUE, 1)
+                INSERT INTO admins (hospital_id, full_name, email, password_hash, role, is_active, email_verified, token_version)
+                VALUES (%s, %s, %s, %s, %s, TRUE, %s, 1)
                 """,
-                (full_name, email, password_hash, role),
+                (target_hospital_id, full_name, email, password_hash, role, email_verified),
             )
             new_id = cur.lastrowid
             conn.commit()
         except IntegrityError as exc:
             conn.rollback()
             raise APIError("An account with this email already exists.", 409) from exc
-
-        cur.execute(
-            "SELECT id, full_name, email, role, is_active, token_version, created_at FROM admins WHERE id = %s",
-            (new_id,),
-        )
-        admin = cur.fetchone()
     finally:
         if lock_acquired:
             try:
@@ -171,12 +277,18 @@ def register_admin():
         if conn.is_connected():
             conn.close()
 
+    admin = load_admin_with_hospital(new_id)
     log_admin_action(
         actor_id or admin["id"],
         "admin.registered",
         resource_type="admin",
         resource_id=admin["id"],
-        details={"email": admin["email"], "role": admin["role"], "bootstrap": actor_id is None},
+        details={
+            "email": admin["email"],
+            "role": admin["role"],
+            "hospital_id": admin.get("hospital_id"),
+            "bootstrap": actor_id is None,
+        },
     )
 
     token = create_access_token(admin)
@@ -201,7 +313,7 @@ def register_admin():
     Config.LOGIN_RATE_LIMIT_WINDOW_SECONDS,
 )
 def login():
-    """Authenticate a registered hospital account and issue a JWT token."""
+    """Authenticate Platform Admin or hospital user account and return role/status context."""
     data = request.get_json(silent=True)
     validate_required_fields(data, ["email", "password"])
 
@@ -210,40 +322,38 @@ def login():
 
     with db_cursor() as cur:
         cur.execute(
-            """
-            SELECT id, full_name, email, password_hash, role, is_active, token_version, created_at
-            FROM admins
-            WHERE email = %s
-            """,
+            "SELECT id, password_hash, is_active FROM admins WHERE email = %s",
             (email,),
         )
-        admin = cur.fetchone()
+        auth_row = cur.fetchone()
 
-    if not admin or not verify_password(password, admin["password_hash"]):
+    if not auth_row or not verify_password(password, auth_row["password_hash"]):
         log_admin_action(
-            admin["id"] if admin else None,
+            auth_row["id"] if auth_row else None,
             "auth.login_failed",
             resource_type="admin",
-            resource_id=admin["id"] if admin else None,
+            resource_id=auth_row["id"] if auth_row else None,
             details={"email": email},
         )
         raise APIError("Invalid email or password.", 401)
-    if not admin["is_active"]:
+    if not auth_row["is_active"]:
         log_admin_action(
-            admin["id"],
+            auth_row["id"],
             "auth.login_blocked_inactive",
             resource_type="admin",
-            resource_id=admin["id"],
+            resource_id=auth_row["id"],
             details={"email": email},
         )
         raise APIError("This account is deactivated.", 403)
 
+    admin = load_admin_with_hospital(auth_row["id"])
     token = create_access_token(admin)
     log_admin_action(
         admin["id"],
         "auth.login_success",
         resource_type="admin",
         resource_id=admin["id"],
+        details={"hospital_id": admin.get("hospital_id")},
     )
     return jsonify({
         "message": "Login successful.",
@@ -271,7 +381,7 @@ def logout():
 @auth_bp.route("/me", methods=["GET"])
 @require_auth()
 def get_me():
-    """Return the authenticated user's profile."""
+    """Return the authenticated user's profile and hospital verification state."""
     return jsonify({"admin": serialize_admin(g.current_admin)}), 200
 
 
@@ -322,15 +432,33 @@ def change_password():
 @auth_bp.route("/admins", methods=["GET"])
 @require_auth(roles=["super_admin", "admin"])
 def list_admins():
-    """List hospital user accounts without exposing password hashes."""
+    """List accounts scoped to the caller's hospital (or platform accounts for Platform Admin)."""
+    actor = g.current_admin
     with db_cursor() as cur:
-        cur.execute(
-            """
-            SELECT id, full_name, email, role, is_active, created_at
-            FROM admins
-            ORDER BY id ASC
-            """
-        )
+        if actor["role"] == "super_admin" and actor.get("hospital_id") is None:
+            cur.execute(
+                """
+                SELECT a.id, a.hospital_id, a.full_name, a.email, a.mobile_number,
+                       a.role, a.is_active, a.email_verified, a.created_at,
+                       h.official_name AS hospital_name
+                FROM admins a
+                LEFT JOIN hospitals h ON a.hospital_id = h.id
+                ORDER BY a.id ASC
+                """
+            )
+        else:
+            cur.execute(
+                """
+                SELECT a.id, a.hospital_id, a.full_name, a.email, a.mobile_number,
+                       a.role, a.is_active, a.email_verified, a.created_at,
+                       h.official_name AS hospital_name
+                FROM admins a
+                LEFT JOIN hospitals h ON a.hospital_id = h.id
+                WHERE a.hospital_id = %s
+                ORDER BY a.id ASC
+                """,
+                (actor["hospital_id"],),
+            )
         admins = [serialize_admin(row) for row in cur.fetchall()]
     return jsonify({"admins": admins}), 200
 
@@ -338,39 +466,36 @@ def list_admins():
 @auth_bp.route("/admins/<int:target_id>", methods=["PATCH"])
 @require_auth(roles=["super_admin", "admin"])
 def update_admin(target_id):
-    """Update a user's role or active status within the caller's authority."""
+    """Update a user's role or active status strictly within the caller's authority and hospital."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         raise APIError("Request body must be a valid JSON object.", 400)
 
     actor = g.current_admin
-    with db_cursor() as cur:
-        cur.execute(
-            "SELECT id, full_name, email, role, is_active, created_at FROM admins WHERE id = %s",
-            (target_id,),
-        )
-        target = cur.fetchone()
+    target = load_admin_with_hospital(target_id)
     if not target:
         raise APIError("Account not found.", 404)
 
-    new_role = (data.get("role") if "role" in data else target["role"]).strip().lower()
-    if new_role not in ALLOWED_ROLES:
-        raise APIError(f"Invalid role. Allowed roles: {', '.join(sorted(ALLOWED_ROLES))}.", 400)
-
-    new_active = bool(data["is_active"]) if "is_active" in data else bool(target["is_active"])
-
     if actor["role"] == "admin":
+        # Strict cross-hospital guard
+        if target.get("hospital_id") != actor.get("hospital_id"):
+            raise APIError("Account not found.", 404)
         if target["role"] not in ADMIN_MANAGEABLE_ROLES:
             raise APIError(
                 "Hospital Admins may only manage Campaign Manager or Viewer / Staff accounts.",
                 403,
             )
-        if new_role not in ADMIN_MANAGEABLE_ROLES:
-            raise APIError(
-                "Hospital Admins may only assign Campaign Manager or Viewer / Staff roles.",
-                403,
-            )
 
+    new_role = (data.get("role") if "role" in data else target["role"]).strip().lower()
+    if new_role not in ALLOWED_ROLES:
+        raise APIError(f"Invalid role. Allowed roles: {', '.join(sorted(ALLOWED_ROLES))}.", 400)
+    if actor["role"] == "admin" and new_role not in ADMIN_MANAGEABLE_ROLES:
+        raise APIError(
+            "Hospital Admins may only assign Campaign Manager or Viewer / Staff roles.",
+            403,
+        )
+
+    new_active = bool(data["is_active"]) if "is_active" in data else bool(target["is_active"])
     if target_id == actor["id"] and (not new_active or new_role != actor["role"]):
         raise APIError("You cannot deactivate or demote your own account.", 400)
 
@@ -393,6 +518,7 @@ def update_admin(target_id):
         resource_type="admin",
         resource_id=target_id,
         details={
+            "hospital_id": target.get("hospital_id"),
             "previous_role": target["role"],
             "new_role": new_role,
             "previous_active": bool(target["is_active"]),
@@ -400,10 +526,5 @@ def update_admin(target_id):
         },
     )
 
-    with db_cursor() as cur:
-        cur.execute(
-            "SELECT id, full_name, email, role, is_active, created_at FROM admins WHERE id = %s",
-            (target_id,),
-        )
-        updated = cur.fetchone()
+    updated = load_admin_with_hospital(target_id)
     return jsonify({"message": "Account updated.", "admin": serialize_admin(updated)}), 200

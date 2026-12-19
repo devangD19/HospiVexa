@@ -10,12 +10,13 @@ from database.db import db_cursor
 from services.errors import APIError
 
 ROLE_LABELS = {
-    "super_admin": "Super Admin",
+    "super_admin": "Platform Admin",
     "admin": "Hospital Admin",
     "campaign_manager": "Campaign Manager",
     "staff": "Viewer / Staff",
 }
 ALLOWED_ROLES = set(ROLE_LABELS.keys())
+HOSPITAL_ROLES = {"admin", "campaign_manager", "staff"}
 ADMIN_MANAGEABLE_ROLES = {"campaign_manager", "staff"}
 
 
@@ -24,11 +25,21 @@ def serialize_admin(admin):
     role = admin["role"]
     return {
         "id": admin["id"],
+        "hospital_id": admin.get("hospital_id"),
         "full_name": admin["full_name"],
         "email": admin["email"],
+        "mobile_number": admin.get("mobile_number"),
         "role": role,
         "role_label": ROLE_LABELS.get(role, role),
         "is_active": bool(admin.get("is_active", True)),
+        "email_verified": bool(admin.get("email_verified", False)),
+        "hospital_name": admin.get("hospital_name"),
+        "hospital_verification_status": admin.get("hospital_verification_status"),
+        "hospital_is_active": (
+            bool(admin["hospital_is_active"])
+            if admin.get("hospital_is_active") is not None
+            else None
+        ),
         "created_at": admin.get("created_at"),
     }
 
@@ -62,7 +73,7 @@ def verify_password(password, password_hash):
 
 
 def create_access_token(admin):
-    """Create a signed JWT token with unique jti and token_version for global revocation."""
+    """Create a signed JWT token with unique jti, hospital_id, and token_version."""
     now = datetime.now(timezone.utc)
     exp = now + timedelta(hours=_get_jwt_expiration_hours())
     payload = {
@@ -70,6 +81,7 @@ def create_access_token(admin):
         "sub": str(admin["id"]),
         "email": admin["email"],
         "role": admin["role"],
+        "hid": admin.get("hospital_id"),
         "tv": int(admin.get("token_version") or 1),
         "iat": now,
         "exp": exp,
@@ -120,6 +132,25 @@ def revoke_token(jti, admin_id, exp_claim):
         )
 
 
+def load_admin_with_hospital(admin_id):
+    """Load user row joined with its hospital verification state."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT a.id, a.hospital_id, a.full_name, a.email, a.mobile_number,
+                   a.role, a.is_active, a.email_verified, a.token_version, a.created_at,
+                   h.official_name AS hospital_name,
+                   h.verification_status AS hospital_verification_status,
+                   h.is_active AS hospital_is_active
+            FROM admins a
+            LEFT JOIN hospitals h ON a.hospital_id = h.id
+            WHERE a.id = %s
+            """,
+            (int(admin_id),),
+        )
+        return cur.fetchone()
+
+
 def get_current_admin_from_header():
     """Extract Bearer token, check revocation & token_version, and load active user."""
     auth_header = request.headers.get("Authorization", "")
@@ -144,27 +175,16 @@ def get_current_admin_from_header():
     except (TypeError, ValueError) as exc:
         raise APIError("Invalid token subject.", 401) from exc
 
-    with db_cursor() as cur:
-        cur.execute(
-            """
-            SELECT id, full_name, email, role, is_active, token_version, created_at
-            FROM admins
-            WHERE id = %s
-            """,
-            (admin_id_int,),
-        )
-        admin = cur.fetchone()
-
+    admin = load_admin_with_hospital(admin_id_int)
     if not admin:
         raise APIError("Account no longer exists.", 401)
     if not admin["is_active"]:
         raise APIError("This account is deactivated.", 403)
 
-    # Reject tokens issued prior to a password change / global session revocation
     token_tv = payload.get("tv")
     current_tv = int(admin.get("token_version") or 1)
     if token_tv is not None and int(token_tv) != current_tv:
-        raise APIError("Session invalidated after password change. Please sign in again.", 401)
+        raise APIError("Session invalidated after password change or role update. Please sign in again.", 401)
 
     if has_app_context():
         g.current_token_payload = payload
@@ -172,7 +192,7 @@ def get_current_admin_from_header():
 
 
 def require_auth(roles=None):
-    """Protect routes with JWT authentication and optional role-based access control."""
+    """Protect routes with JWT authentication and optional role check."""
 
     def decorator(func):
         @wraps(func)
@@ -181,6 +201,71 @@ def require_auth(roles=None):
             if roles and admin["role"] not in roles:
                 raise APIError("You do not have permission to perform this action.", 403)
             g.current_admin = admin
+            g.hospital_id = admin.get("hospital_id")
+            return func(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+
+def require_platform_admin():
+    """Restrict route strictly to Platform Admin (super_admin with no hospital_id)."""
+
+    def decorator(func):
+        @wraps(func)
+        def wrapper(*args, **kwargs):
+            admin = get_current_admin_from_header()
+            if admin["role"] != "super_admin" or admin.get("hospital_id") is not None:
+                raise APIError("Platform Admin access required.", 403)
+            g.current_admin = admin
+            g.hospital_id = None
+            return func(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+
+def require_hospital_access(roles=None, allow_unverified=False):
+    """Enforce hospital tenant isolation from server-side DB context (NEVER from request body).
+
+    Blocks Platform Admins from direct unrestricted access to patient/campaign data.
+    Blocks unverified/suspended/rejected hospitals from normal workspace access.
+    """
+
+    def decorator(func):
+        @wraps(func)
+        def wrapper(*args, **kwargs):
+            admin = get_current_admin_from_header()
+            if admin["role"] == "super_admin" or admin.get("hospital_id") is None:
+                raise APIError(
+                    "Platform Admins manage verification and platform settings and cannot directly access hospital patient records or campaigns.",
+                    403,
+                )
+            if roles and admin["role"] not in roles:
+                raise APIError("You do not have permission to perform this action.", 403)
+
+            if not allow_unverified:
+                if not admin.get("email_verified"):
+                    raise APIError(
+                        "Please verify your email address before accessing your hospital workspace.",
+                        403,
+                        {"reason": "email_not_verified"},
+                    )
+                if admin.get("hospital_verification_status") != "verified" or not admin.get("hospital_is_active"):
+                    raise APIError(
+                        f"Your hospital workspace is currently '{admin.get('hospital_verification_status')}'. "
+                        "Normal access is available only after Platform Admin approval.",
+                        403,
+                        {
+                            "reason": "hospital_not_verified",
+                            "verification_status": admin.get("hospital_verification_status"),
+                        },
+                    )
+
+            g.current_admin = admin
+            g.hospital_id = int(admin["hospital_id"])
             return func(*args, **kwargs)
 
         return wrapper

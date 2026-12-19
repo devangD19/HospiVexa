@@ -22,22 +22,22 @@ def validate_consent_status(status_value, default=DEFAULT_CONSENT_STATUS):
     return status
 
 
-def log_consent_change(cur, patient_id, previous_status, new_status, source, reason=None, changed_by=None):
+def log_consent_change(cur, patient_id, previous_status, new_status, source, reason=None, changed_by=None, hospital_id=None):
     """Record a consent state transition in consent_audit_logs."""
     cur.execute(
         """
         INSERT INTO consent_audit_logs
-            (patient_id, previous_status, new_status, source, reason, changed_by)
-        VALUES (%s, %s, %s, %s, %s, %s)
+            (hospital_id, patient_id, previous_status, new_status, source, reason, changed_by)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
         """,
-        (patient_id, previous_status, new_status, source, reason, changed_by),
+        (hospital_id, patient_id, previous_status, new_status, source, reason, changed_by),
     )
 
 
-def list_patients(search=None, department=None, consent_status=None, page=1, limit=25, offset=0, include_deleted=False):
-    """Query paginated patient contacts with parameterized search and filters."""
-    where_clauses = []
-    params = []
+def list_patients(hospital_id, search=None, department=None, consent_status=None, page=1, limit=25, offset=0, include_deleted=False):
+    """Query paginated patient contacts strictly scoped to hospital_id."""
+    where_clauses = ["hospital_id = %s"]
+    params = [hospital_id]
 
     if not include_deleted:
         where_clauses.append("deleted_at IS NULL")
@@ -81,9 +81,10 @@ def list_patients(search=None, department=None, consent_status=None, page=1, lim
         cur.execute(
             """
             SELECT DISTINCT department FROM patients
-            WHERE deleted_at IS NULL AND department IS NOT NULL AND department != ''
+            WHERE hospital_id = %s AND deleted_at IS NULL AND department IS NOT NULL AND department != ''
             ORDER BY department ASC
-            """
+            """,
+            (hospital_id,),
         )
         departments = [r["department"] for r in cur.fetchall()]
 
@@ -100,7 +101,7 @@ def list_patients(search=None, department=None, consent_status=None, page=1, lim
     }
 
 
-def create_patient(data, admin_id, actor_role="admin"):
+def create_patient(hospital_id, data, admin_id, actor_role="admin"):
     """Create a single patient contact with normalized phone number and consent log."""
     full_name = data["full_name"].strip()
     if not full_name:
@@ -117,7 +118,10 @@ def create_patient(data, admin_id, actor_role="admin"):
     notes = (data.get("notes") or "").strip()[:500] or None
 
     with db_cursor() as cur:
-        cur.execute("SELECT id, deleted_at FROM patients WHERE phone_number = %s", (phone_number,))
+        cur.execute(
+            "SELECT id, deleted_at FROM patients WHERE hospital_id = %s AND phone_number = %s",
+            (hospital_id, phone_number),
+        )
         dup = cur.fetchone()
         if dup:
             if dup["deleted_at"] is not None:
@@ -127,7 +131,10 @@ def create_patient(data, admin_id, actor_role="admin"):
                 )
             raise APIError("A patient contact with this phone number already exists.", 409)
         if patient_code:
-            cur.execute("SELECT id FROM patients WHERE patient_code = %s", (patient_code,))
+            cur.execute(
+                "SELECT id FROM patients WHERE hospital_id = %s AND patient_code = %s",
+                (hospital_id, patient_code),
+            )
             if cur.fetchone():
                 raise APIError("A patient contact with this patient_code already exists.", 409)
 
@@ -136,11 +143,12 @@ def create_patient(data, admin_id, actor_role="admin"):
             cur.execute(
                 """
                 INSERT INTO patients
-                    (patient_code, full_name, phone_number, preferred_language,
+                    (hospital_id, patient_code, full_name, phone_number, preferred_language,
                      department, tags, consent_status, opt_out_reason, notes, created_by)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
+                    hospital_id,
                     patient_code,
                     full_name,
                     phone_number,
@@ -162,21 +170,22 @@ def create_patient(data, admin_id, actor_role="admin"):
                 source="admin_ui",
                 reason=opt_out_reason or "Contact created",
                 changed_by=admin_id,
+                hospital_id=hospital_id,
             )
     except IntegrityError as exc:
         raise APIError("A patient contact with this phone number or patient_code already exists.", 409) from exc
 
-    return get_patient_by_id(patient_id)
+    return get_patient_by_id(hospital_id, patient_id)
 
 
-def get_patient_by_id(patient_id, include_deleted=False):
-    """Fetch a patient contact and its consent audit history."""
-    sql = "SELECT * FROM patients WHERE id = %s"
+def get_patient_by_id(hospital_id, patient_id, include_deleted=False):
+    """Fetch a patient contact and its consent audit history strictly within hospital_id."""
+    sql = "SELECT * FROM patients WHERE id = %s AND hospital_id = %s"
     if not include_deleted:
         sql += " AND deleted_at IS NULL"
 
     with db_cursor() as cur:
-        cur.execute(sql, (patient_id,))
+        cur.execute(sql, (patient_id, hospital_id))
         patient = cur.fetchone()
         if not patient:
             raise APIError("Patient contact not found.", 404)
@@ -185,19 +194,19 @@ def get_patient_by_id(patient_id, include_deleted=False):
             """
             SELECT id, previous_status, new_status, source, reason, changed_by, created_at
             FROM consent_audit_logs
-            WHERE patient_id = %s
+            WHERE patient_id = %s AND hospital_id = %s
             ORDER BY id DESC
             LIMIT 50
             """,
-            (patient_id,),
+            (patient_id, hospital_id),
         )
         patient["consent_history"] = cur.fetchall()
     return patient
 
 
-def update_patient(patient_id, data, admin_id, actor_role="admin"):
+def update_patient(hospital_id, patient_id, data, admin_id, actor_role="admin"):
     """Update a patient contact and log consent transitions if changed."""
-    existing = get_patient_by_id(patient_id)
+    existing = get_patient_by_id(hospital_id, patient_id)
 
     full_name = (data.get("full_name") if data.get("full_name") is not None else existing["full_name"]).strip()
     if not full_name:
@@ -243,15 +252,15 @@ def update_patient(patient_id, data, admin_id, actor_role="admin"):
 
     with db_cursor() as cur:
         cur.execute(
-            "SELECT id FROM patients WHERE phone_number = %s AND id != %s",
-            (phone_number, patient_id),
+            "SELECT id FROM patients WHERE hospital_id = %s AND phone_number = %s AND id != %s",
+            (hospital_id, phone_number, patient_id),
         )
         if cur.fetchone():
             raise APIError("Another patient already uses this phone number.", 409)
         if patient_code:
             cur.execute(
-                "SELECT id FROM patients WHERE patient_code = %s AND id != %s",
-                (patient_code, patient_id),
+                "SELECT id FROM patients WHERE hospital_id = %s AND patient_code = %s AND id != %s",
+                (hospital_id, patient_code, patient_id),
             )
             if cur.fetchone():
                 raise APIError("Another patient already uses this patient_code.", 409)
@@ -271,7 +280,7 @@ def update_patient(patient_id, data, admin_id, actor_role="admin"):
                     consent_updated_at = IF(%s, CURRENT_TIMESTAMP, consent_updated_at),
                     opt_out_reason = %s,
                     notes = %s
-                WHERE id = %s AND deleted_at IS NULL
+                WHERE id = %s AND hospital_id = %s AND deleted_at IS NULL
                 """,
                 (
                     patient_code,
@@ -285,6 +294,7 @@ def update_patient(patient_id, data, admin_id, actor_role="admin"):
                     opt_out_reason,
                     notes,
                     patient_id,
+                    hospital_id,
                 ),
             )
             if consent_changed:
@@ -296,16 +306,17 @@ def update_patient(patient_id, data, admin_id, actor_role="admin"):
                     source="admin_ui",
                     reason=opt_out_reason,
                     changed_by=admin_id,
+                    hospital_id=hospital_id,
                 )
     except IntegrityError as exc:
         raise APIError("Another patient already uses this phone number or patient_code.", 409) from exc
 
-    return get_patient_by_id(patient_id)
+    return get_patient_by_id(hospital_id, patient_id)
 
 
-def update_patient_consent(patient_id, consent_status, reason, admin_id, source="admin_ui", actor_role="admin"):
+def update_patient_consent(hospital_id, patient_id, consent_status, reason, admin_id, source="admin_ui", actor_role="admin"):
     """Update only consent status and append to consent_audit_logs."""
-    existing = get_patient_by_id(patient_id)
+    existing = get_patient_by_id(hospital_id, patient_id)
     new_consent = validate_consent_status(consent_status)
     if actor_role not in {"super_admin", "admin"} and new_consent == "opted_in" and existing["consent_status"] != "opted_in":
         raise APIError("Only Super Admin or Hospital Admin can set patient consent to opted_in.", 403)
@@ -318,9 +329,9 @@ def update_patient_consent(patient_id, consent_status, reason, admin_id, source=
             SET consent_status = %s,
                 consent_updated_at = CURRENT_TIMESTAMP,
                 opt_out_reason = %s
-            WHERE id = %s AND deleted_at IS NULL
+            WHERE id = %s AND hospital_id = %s AND deleted_at IS NULL
             """,
-            (new_consent, clean_reason, patient_id),
+            (new_consent, clean_reason, patient_id, hospital_id),
         )
         log_consent_change(
             cur,
@@ -330,14 +341,15 @@ def update_patient_consent(patient_id, consent_status, reason, admin_id, source=
             source=source,
             reason=clean_reason,
             changed_by=admin_id,
+            hospital_id=hospital_id,
         )
 
-    return get_patient_by_id(patient_id)
+    return get_patient_by_id(hospital_id, patient_id)
 
 
-def delete_patient(patient_id, admin_id=None):
+def delete_patient(hospital_id, patient_id, admin_id=None):
     """Soft-delete a patient contact while preserving consent_audit_logs and message history."""
-    existing = get_patient_by_id(patient_id)
+    existing = get_patient_by_id(hospital_id, patient_id)
     with db_cursor(commit=True) as cur:
         cur.execute(
             """
@@ -347,9 +359,9 @@ def delete_patient(patient_id, admin_id=None):
                 consent_status = 'opted_out',
                 consent_updated_at = CURRENT_TIMESTAMP,
                 opt_out_reason = COALESCE(opt_out_reason, 'Contact deleted by admin')
-            WHERE id = %s AND deleted_at IS NULL
+            WHERE id = %s AND hospital_id = %s AND deleted_at IS NULL
             """,
-            (admin_id, patient_id),
+            (admin_id, patient_id, hospital_id),
         )
         if existing["consent_status"] != "opted_out":
             log_consent_change(
@@ -360,12 +372,13 @@ def delete_patient(patient_id, admin_id=None):
                 source="admin_ui",
                 reason="Contact soft-deleted by admin",
                 changed_by=admin_id,
+                hospital_id=hospital_id,
             )
 
 
-def restore_patient(patient_id, admin_id=None):
+def restore_patient(hospital_id, patient_id, admin_id=None):
     """Restore a soft-deleted patient contact with safe 'pending' consent status."""
-    existing = get_patient_by_id(patient_id, include_deleted=True)
+    existing = get_patient_by_id(hospital_id, patient_id, include_deleted=True)
     if existing["deleted_at"] is None:
         raise APIError("Patient contact is not deleted.", 400)
 
@@ -378,9 +391,9 @@ def restore_patient(patient_id, admin_id=None):
                 consent_status = 'pending',
                 consent_updated_at = CURRENT_TIMESTAMP,
                 opt_out_reason = NULL
-            WHERE id = %s
+            WHERE id = %s AND hospital_id = %s
             """,
-            (patient_id,),
+            (patient_id, hospital_id),
         )
         log_consent_change(
             cur,
@@ -390,11 +403,12 @@ def restore_patient(patient_id, admin_id=None):
             source="admin_ui",
             reason="Contact restored (requires fresh consent)",
             changed_by=admin_id,
+            hospital_id=hospital_id,
         )
-    return get_patient_by_id(patient_id)
+    return get_patient_by_id(hospital_id, patient_id)
 
 
-def import_patients_from_csv(file_bytes, admin_id, duplicate_mode="skip", actor_role="admin"):
+def import_patients_from_csv(hospital_id, file_bytes, admin_id, duplicate_mode="skip", actor_role="admin"):
     """Validate and import patient contacts from a UTF-8 CSV upload (defaults consent to pending)."""
     if duplicate_mode not in {"skip", "update"}:
         raise APIError("duplicate_mode must be 'skip' or 'update'.", 400)
@@ -457,8 +471,8 @@ def import_patients_from_csv(file_bytes, admin_id, duplicate_mode="skip", actor_
             notes = (row.get("notes") or "")[:500] or None
 
             cur.execute(
-                "SELECT id, consent_status, deleted_at FROM patients WHERE phone_number = %s",
-                (phone_number,),
+                "SELECT id, consent_status, deleted_at FROM patients WHERE hospital_id = %s AND phone_number = %s",
+                (hospital_id, phone_number),
             )
             existing = cur.fetchone()
 
@@ -484,7 +498,7 @@ def import_patients_from_csv(file_bytes, admin_id, duplicate_mode="skip", actor_
                         notes = COALESCE(%s, notes),
                         consent_status = %s,
                         consent_updated_at = IF(consent_status != %s, CURRENT_TIMESTAMP, consent_updated_at)
-                    WHERE id = %s
+                    WHERE id = %s AND hospital_id = %s
                     """,
                     (
                         full_name,
@@ -495,6 +509,7 @@ def import_patients_from_csv(file_bytes, admin_id, duplicate_mode="skip", actor_
                         consent_status,
                         consent_status,
                         existing["id"],
+                        hospital_id,
                     ),
                 )
                 if existing["consent_status"] != consent_status:
@@ -506,12 +521,16 @@ def import_patients_from_csv(file_bytes, admin_id, duplicate_mode="skip", actor_
                         source="csv_import",
                         reason="Updated via CSV import",
                         changed_by=admin_id,
+                        hospital_id=hospital_id,
                     )
                 updated += 1
                 continue
 
             if patient_code:
-                cur.execute("SELECT id FROM patients WHERE patient_code = %s", (patient_code,))
+                cur.execute(
+                    "SELECT id FROM patients WHERE hospital_id = %s AND patient_code = %s",
+                    (hospital_id, patient_code),
+                )
                 if cur.fetchone():
                     errors.append({
                         "row": row_num,
@@ -524,11 +543,12 @@ def import_patients_from_csv(file_bytes, admin_id, duplicate_mode="skip", actor_
                 cur.execute(
                     """
                     INSERT INTO patients
-                        (patient_code, full_name, phone_number, preferred_language,
+                        (hospital_id, patient_code, full_name, phone_number, preferred_language,
                          department, tags, consent_status, notes, created_by)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
+                        hospital_id,
                         patient_code,
                         full_name,
                         phone_number,
@@ -549,6 +569,7 @@ def import_patients_from_csv(file_bytes, admin_id, duplicate_mode="skip", actor_
                     source="csv_import",
                     reason="Initial CSV import",
                     changed_by=admin_id,
+                    hospital_id=hospital_id,
                 )
                 inserted += 1
             except IntegrityError:

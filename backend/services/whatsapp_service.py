@@ -177,7 +177,7 @@ def send_template_message(
     }
 
 
-def sync_templates_from_meta(admin_id):
+def sync_templates_from_meta(hospital_id, admin_id):
     """Fetch approved/pending templates from Meta WABA API and upsert locally."""
     waba_id = _cfg("WHATSAPP_BUSINESS_ACCOUNT_ID", "")
     access_token = _cfg("WHATSAPP_ACCESS_TOKEN", "")
@@ -237,10 +237,10 @@ def sync_templates_from_meta(admin_id):
             cur.execute(
                 """
                 INSERT INTO whatsapp_templates
-                    (name, category, language_code, header_text, body_text, footer_text,
+                    (hospital_id, name, category, language_code, header_text, body_text, footer_text,
                      variable_count, header_variable_count, body_variable_count,
                      meta_template_id, approval_status, created_by)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON DUPLICATE KEY UPDATE
                     category = VALUES(category),
                     header_text = VALUES(header_text),
@@ -253,6 +253,7 @@ def sync_templates_from_meta(admin_id):
                     approval_status = VALUES(approval_status)
                 """,
                 (
+                    hospital_id,
                     name,
                     category if category in {"UTILITY", "MARKETING", "AUTHENTICATION"} else "UTILITY",
                     language,
