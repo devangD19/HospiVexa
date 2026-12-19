@@ -29,7 +29,7 @@ def get_templates():
 
 
 @template_bp.route("", methods=["POST"])
-@require_auth()
+@require_auth(roles=["super_admin", "admin", "campaign_manager"])
 def add_template():
     """Create a new WhatsApp message template."""
     data = request.get_json(silent=True)
@@ -58,7 +58,7 @@ def get_template(template_id):
 
 
 @template_bp.route("/<int:template_id>", methods=["PUT"])
-@require_auth()
+@require_auth(roles=["super_admin", "admin", "campaign_manager"])
 def edit_template(template_id):
     """Update a WhatsApp template."""
     data = request.get_json(silent=True)

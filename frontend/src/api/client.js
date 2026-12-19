@@ -70,11 +70,15 @@ export const api = {
   getAuthStatus: () => request('/api/auth/status'),
   register: (payload) => request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   login: (payload) => request('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
+  forgotPassword: (email) =>
+    request('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
   logout: () => request('/api/auth/logout', { method: 'POST' }),
   getMe: () => request('/api/auth/me'),
   changePassword: (payload) =>
     request('/api/auth/change-password', { method: 'POST', body: JSON.stringify(payload) }),
   getAdmins: () => request('/api/auth/admins'),
+  updateAdmin: (id, payload) =>
+    request(`/api/auth/admins/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
 
   getPatients: (params = {}) => {
     const query = new URLSearchParams(

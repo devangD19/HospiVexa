@@ -138,8 +138,8 @@ def create_template(data, admin_id, actor_role="admin"):
     approval_status = (data.get("approval_status") or "DRAFT").strip().upper()
     if approval_status not in ALLOWED_STATUSES:
         raise APIError(f"Invalid approval_status. Allowed: {', '.join(sorted(ALLOWED_STATUSES))}.", 400)
-    if actor_role == "staff" and approval_status in {"APPROVED", "REJECTED"}:
-        raise APIError("Only admin or super_admin can set template status to APPROVED or REJECTED.", 403)
+    if actor_role not in {"super_admin", "admin"} and approval_status in {"APPROVED", "REJECTED"}:
+        raise APIError("Only Super Admin or Hospital Admin can set template status to APPROVED or REJECTED.", 403)
 
     header_var_count, body_var_count, variable_count = extract_template_variable_counts(
         body_text, header_text
@@ -212,11 +212,11 @@ def update_template(template_id, data, actor_role="admin"):
     if approval_status not in ALLOWED_STATUSES:
         raise APIError("Invalid approval_status.", 400)
     if (
-        actor_role == "staff"
+        actor_role not in {"super_admin", "admin"}
         and approval_status != existing["approval_status"]
         and approval_status in {"APPROVED", "REJECTED"}
     ):
-        raise APIError("Only admin or super_admin can set template status to APPROVED or REJECTED.", 403)
+        raise APIError("Only Super Admin or Hospital Admin can set template status to APPROVED or REJECTED.", 403)
 
     header_var_count, body_var_count, variable_count = extract_template_variable_counts(
         body_text, header_text

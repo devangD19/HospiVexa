@@ -40,7 +40,7 @@ def get_patients():
 
 
 @patient_bp.route("", methods=["POST"])
-@require_auth()
+@require_auth(roles=["super_admin", "admin", "campaign_manager"])
 def add_patient():
     """Create a new patient contact (consent defaults to 'pending')."""
     data = request.get_json(silent=True)
@@ -66,7 +66,7 @@ def get_patient(patient_id):
 
 
 @patient_bp.route("/<int:patient_id>", methods=["PUT"])
-@require_auth()
+@require_auth(roles=["super_admin", "admin", "campaign_manager"])
 def edit_patient(patient_id):
     """Update a patient contact."""
     data = request.get_json(silent=True)
@@ -149,7 +149,7 @@ def download_csv_template():
 
 
 @patient_bp.route("/import-csv", methods=["POST"])
-@require_auth()
+@require_auth(roles=["super_admin", "admin", "campaign_manager"])
 def upload_patients_csv():
     """Validate and bulk import patient contacts from a CSV file."""
     uploaded = request.files.get("file")

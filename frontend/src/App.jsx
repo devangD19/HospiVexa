@@ -22,6 +22,7 @@ import LogsView from './components/LogsView';
 import PatientsView from './components/PatientsView';
 import SettingsView from './components/SettingsView';
 import TemplatesView from './components/TemplatesView';
+import { getRoleLabel } from './utils/roles';
 
 const NAV_GROUPS = [
   {
@@ -72,6 +73,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [waConfigured, setWaConfigured] = useState(null);
+  const [sessionNotice, setSessionNotice] = useState('');
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -119,10 +121,11 @@ export default function App() {
     setStoredToken(token);
     setAdmin(adminUser);
     setInitialized(true);
+    setSessionNotice('');
     setActiveTab('dashboard');
   }
 
-  async function handleLogout() {
+  async function handleLogout(notice = '') {
     try {
       await api.logout();
     } catch {
@@ -131,6 +134,7 @@ export default function App() {
     setStoredToken('');
     setAdmin(null);
     setSidebarOpen(false);
+    setSessionNotice(typeof notice === 'string' ? notice : '');
   }
 
   function handleSelectTab(tabId) {
@@ -150,7 +154,13 @@ export default function App() {
   }
 
   if (!admin) {
-    return <LoginView initialized={initialized} onAuthenticated={handleAuthenticated} />;
+    return (
+      <LoginView
+        initialized={initialized}
+        onAuthenticated={handleAuthenticated}
+        sessionNotice={sessionNotice}
+      />
+    );
   }
 
   const currentNav = ALL_NAV_ITEMS.find((n) => n.id === activeTab) || ALL_NAV_ITEMS[0];
@@ -207,7 +217,7 @@ export default function App() {
             </div>
             <div style={{ minWidth: 0 }}>
               <div className="user-name">{admin.full_name}</div>
-              <div className="user-role">{String(admin.role || '').replace('_', ' ')}</div>
+              <div className="user-role">{admin.role_label || getRoleLabel(admin.role)}</div>
             </div>
           </div>
           <button
@@ -263,7 +273,17 @@ export default function App() {
           {activeTab === 'analytics' && <AnalyticsView />}
           {activeTab === 'logs' && <LogsView />}
           {activeTab === 'hospibot' && <HospiBotPlaceholderView />}
-          {activeTab === 'settings' && <SettingsView admin={admin} />}
+          {activeTab === 'settings' && (
+            <SettingsView
+              admin={admin}
+              onSessionRevoked={(msg) => {
+                setStoredToken('');
+                setAdmin(null);
+                setSidebarOpen(false);
+                setSessionNotice(msg || 'Your password was updated. Please sign in again.');
+              }}
+            />
+          )}
         </main>
       </div>
     </div>

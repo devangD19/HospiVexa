@@ -168,27 +168,116 @@ class HospitalCampaignAPITestCase(unittest.TestCase):
         self.assertEqual(results.count(401), 1, results)
 
     def test_rbac_permissions_and_admin_management(self):
-        staff_user, staff_headers = self._create_user("staff@hospital.local", "staff")
+        # Verify honest auth status flags
+        status_data = self.client.get("/api/auth/status").get_json()
+        self.assertTrue(status_data["initialized"])
+        self.assertFalse(status_data["password_reset_available"])
+        self.assertFalse(status_data["email_configured"])
+        self.assertFalse(status_data["multi_hospital_isolation"])
+        role_codes = {r["value"] for r in status_data["roles"]}
+        self.assertEqual(role_codes, {"super_admin", "admin", "campaign_manager", "staff"})
+
+        # Create one account for each remaining role & verify login + role_label
         admin_user, admin_headers = self._create_user("admin@hospital.local", "admin")
+        cm_user, cm_headers = self._create_user("cm@hospital.local", "campaign_manager")
+        staff_user, staff_headers = self._create_user("staff@hospital.local", "staff")
 
-        # staff cannot opt-in a new patient
-        r = self.client.post(
-            "/api/patients",
-            headers=staff_headers,
-            json={"full_name": "Blocked OptIn", "phone_number": "9811111111", "consent_status": "opted_in"},
+        for email, expected_role, expected_label in [
+            ("suite_super@hospital.local", "super_admin", "Super Admin"),
+            ("admin@hospital.local", "admin", "Hospital Admin"),
+            ("cm@hospital.local", "campaign_manager", "Campaign Manager"),
+            ("staff@hospital.local", "staff", "Viewer / Staff"),
+        ]:
+            login_res = self.client.post("/api/auth/login", json={"email": email, "password": "StrongPassword123!"})
+            self.assertEqual(login_res.status_code, 200)
+            self.assertEqual(login_res.get_json()["admin"]["role"], expected_role)
+            self.assertEqual(login_res.get_json()["admin"]["role_label"], expected_label)
+
+        # Hospital Admin may create campaign_manager/staff, NOT admin/super_admin
+        self.assertEqual(
+            self.client.post(
+                "/api/auth/register",
+                headers=admin_headers,
+                json={"full_name": "Bad Esc", "email": "esc@hospital.local", "password": "StrongPassword123!", "role": "admin"},
+            ).status_code,
+            403,
         )
-        self.assertEqual(r.status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                "/api/auth/register",
+                headers=admin_headers,
+                json={"full_name": "OK Staff", "email": "okstaff@hospital.local", "password": "StrongPassword123!", "role": "staff"},
+            ).status_code,
+            201,
+        )
+        # Hospital Admin cannot deactivate a super_admin or promote staff to admin
+        super_id = self.client.get("/api/auth/me", headers=self.headers).get_json()["admin"]["id"]
+        self.assertEqual(
+            self.client.patch(f"/api/auth/admins/{super_id}", headers=admin_headers, json={"is_active": False}).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.patch(f"/api/auth/admins/{staff_user['id']}", headers=admin_headers, json={"role": "admin"}).status_code,
+            403,
+        )
+        # Hospital Admin CAN switch staff <-> campaign_manager
+        self.assertEqual(
+            self.client.patch(f"/api/auth/admins/{staff_user['id']}", headers=admin_headers, json={"role": "campaign_manager"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.patch(f"/api/auth/admins/{staff_user['id']}", headers=admin_headers, json={"role": "staff"}).status_code,
+            200,
+        )
 
-        # staff CAN create a pending patient and mark opted_out
+        # Re-login staff after role toggle (token_version bumped!)
+        self.assertEqual(self.client.get("/api/auth/me", headers=staff_headers).status_code, 401)
+        staff_login = self.client.post("/api/auth/login", json={"email": "staff@hospital.local", "password": "StrongPassword123!"})
+        staff_headers = {"Authorization": f"Bearer {staff_login.get_json()['access_token']}"}
+
+        # Viewer / Staff: read allowed, create/edit/delete/dispatch blocked
+        self.assertEqual(self.client.get("/api/patients", headers=staff_headers).status_code, 200)
+        self.assertEqual(self.client.get("/api/templates", headers=staff_headers).status_code, 200)
+        self.assertEqual(self.client.get("/api/campaigns", headers=staff_headers).status_code, 200)
+        self.assertEqual(self.client.get("/api/analytics/overview", headers=staff_headers).status_code, 200)
+        self.assertEqual(
+            self.client.post(
+                "/api/patients",
+                headers=staff_headers,
+                json={"full_name": "Blocked Staff Create", "phone_number": "9811111111"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/templates",
+                headers=staff_headers,
+                json={"name": "staff_tpl_blocked", "body_text": "Hi"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(self.client.get("/api/auth/admins", headers=staff_headers).status_code, 403)
+        self.assertEqual(self.client.get("/api/auth/admins", headers=cm_headers).status_code, 403)
+
+        # Campaign Manager: CAN create pending patient, cannot opt-in
+        self.assertEqual(
+            self.client.post(
+                "/api/patients",
+                headers=cm_headers,
+                json={"full_name": "Blocked OptIn", "phone_number": "9811111111", "consent_status": "opted_in"},
+            ).status_code,
+            403,
+        )
         p = self.client.post(
             "/api/patients",
-            headers=staff_headers,
+            headers=cm_headers,
             json={"full_name": "Pending Patient", "phone_number": "9811111111"},
         )
         self.assertEqual(p.status_code, 201)
         self.assertEqual(p.get_json()["patient"]["consent_status"], "pending")
         pid = p.get_json()["patient"]["id"]
 
+        # Both staff and campaign_manager can mark opted_out safely, neither can opt_in
         self.assertEqual(
             self.client.patch(
                 f"/api/patients/{pid}/consent",
@@ -208,43 +297,71 @@ class HospitalCampaignAPITestCase(unittest.TestCase):
         self.assertEqual(
             self.client.patch(
                 f"/api/patients/{pid}/consent",
+                headers=cm_headers,
+                json={"consent_status": "opted_in"},
+            ).status_code,
+            403,
+        )
+        # Hospital Admin CAN opt in
+        self.assertEqual(
+            self.client.patch(
+                f"/api/patients/{pid}/consent",
                 headers=admin_headers,
                 json={"consent_status": "opted_in"},
             ).status_code,
             200,
         )
 
-        # staff cannot approve templates, list admins, or sync Meta
+        # Campaign Manager: CAN draft template (not approve), create/cancel campaign, cannot delete or sync Meta
         self.assertEqual(
             self.client.post(
                 "/api/templates",
-                headers=staff_headers,
-                json={"name": "staff_approved_attempt", "body_text": "Hi {{1}}", "approval_status": "APPROVED"},
+                headers=cm_headers,
+                json={"name": "cm_approved_attempt", "body_text": "Hi {{1}}", "approval_status": "APPROVED"},
             ).status_code,
             403,
         )
-        self.assertEqual(self.client.get("/api/auth/admins", headers=staff_headers).status_code, 403)
-        self.assertEqual(self.client.post("/api/whatsapp/sync-templates", headers=staff_headers).status_code, 403)
+        cm_draft_tpl = self.client.post(
+            "/api/templates",
+            headers=cm_headers,
+            json={"name": "cm_draft_tpl", "body_text": "Hi {{1}}"},
+        )
+        self.assertEqual(cm_draft_tpl.status_code, 201)
+        self.assertEqual(self.client.post("/api/whatsapp/sync-templates", headers=cm_headers).status_code, 403)
+        self.assertEqual(self.client.delete(f"/api/patients/{pid}", headers=cm_headers).status_code, 403)
 
-        # staff can draft template & campaign, but CANNOT send/cancel/run-scheduled
         tpl = self.client.post(
             "/api/templates",
             headers=admin_headers,
             json={"name": "rbac_tpl", "body_text": "Hi {{1}}", "approval_status": "APPROVED"},
         )
         self.assertEqual(tpl.status_code, 201)
+        tpl_id = tpl.get_json()["template"]["id"]
+
+        # Staff cannot create campaigns
+        self.assertEqual(
+            self.client.post(
+                "/api/campaigns",
+                headers=staff_headers,
+                json={"name": "Staff Blocked", "template_id": tpl_id, "patient_ids": [pid]},
+            ).status_code,
+            403,
+        )
+        # Campaign Manager CAN create & cancel, CANNOT delete
         camp = self.client.post(
             "/api/campaigns",
-            headers=staff_headers,
-            json={"name": "Staff Draft", "template_id": tpl.get_json()["template"]["id"], "patient_ids": [pid]},
+            headers=cm_headers,
+            json={"name": "CM Campaign", "template_id": tpl_id, "patient_ids": [pid]},
         )
         self.assertEqual(camp.status_code, 201)
         cid = camp.get_json()["campaign"]["id"]
         self.assertEqual(self.client.post(f"/api/campaigns/{cid}/send", headers=staff_headers).status_code, 403)
         self.assertEqual(self.client.post(f"/api/campaigns/{cid}/cancel", headers=staff_headers).status_code, 403)
         self.assertEqual(self.client.post("/api/campaigns/run-scheduled", headers=staff_headers).status_code, 403)
+        self.assertEqual(self.client.post(f"/api/campaigns/{cid}/cancel", headers=cm_headers).status_code, 200)
+        self.assertEqual(self.client.delete(f"/api/campaigns/{cid}", headers=cm_headers).status_code, 403)
 
-        # super_admin can deactivate staff, cannot deactivate self
+        # super_admin can deactivate staff; admin cannot deactivate self
         self.assertEqual(
             self.client.patch(
                 f"/api/auth/admins/{staff_user['id']}",
@@ -261,6 +378,62 @@ class HospitalCampaignAPITestCase(unittest.TestCase):
                 json={"is_active": False},
             ).status_code,
             403,
+        )
+
+    def test_forgot_password_honest_and_non_enumerating(self):
+        # Missing/invalid email -> 400
+        self.assertEqual(self.client.post("/api/auth/forgot-password", json={}).status_code, 400)
+        self.assertEqual(self.client.post("/api/auth/forgot-password", json={"email": "not-an-email"}).status_code, 400)
+
+        # Existing and non-existing email return identical 503 response (no user enumeration, no fake send)
+        r_exists = self.client.post("/api/auth/forgot-password", json={"email": "suite_super@hospital.local"})
+        r_missing = self.client.post("/api/auth/forgot-password", json={"email": "nobody@hospital.local"})
+        self.assertEqual(r_exists.status_code, 503)
+        self.assertEqual(r_missing.status_code, 503)
+        self.assertEqual(r_exists.get_json(), r_missing.get_json())
+        self.assertIn("not configured", r_exists.get_json()["error"].lower())
+
+    def test_password_change_revokes_all_sessions(self):
+        # Issue two independent sessions for the same user
+        login_a = self.client.post(
+            "/api/auth/login",
+            json={"email": "suite_super@hospital.local", "password": "StrongPassword123!"},
+        )
+        login_b = self.client.post(
+            "/api/auth/login",
+            json={"email": "suite_super@hospital.local", "password": "StrongPassword123!"},
+        )
+        headers_a = {"Authorization": f"Bearer {login_a.get_json()['access_token']}"}
+        headers_b = {"Authorization": f"Bearer {login_b.get_json()['access_token']}"}
+        self.assertEqual(self.client.get("/api/auth/me", headers=headers_a).status_code, 200)
+        self.assertEqual(self.client.get("/api/auth/me", headers=headers_b).status_code, 200)
+
+        ch = self.client.post(
+            "/api/auth/change-password",
+            headers=headers_a,
+            json={"current_password": "StrongPassword123!", "new_password": "NewStrongPassword456!"},
+        )
+        self.assertEqual(ch.status_code, 200)
+        self.assertTrue(ch.get_json()["sessions_revoked"])
+
+        # BOTH sessions MUST be invalidated immediately
+        self.assertEqual(self.client.get("/api/auth/me", headers=headers_a).status_code, 401)
+        self.assertEqual(self.client.get("/api/auth/me", headers=headers_b).status_code, 401)
+
+        # Old password fails, new password works
+        self.assertEqual(
+            self.client.post(
+                "/api/auth/login",
+                json={"email": "suite_super@hospital.local", "password": "StrongPassword123!"},
+            ).status_code,
+            401,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/auth/login",
+                json={"email": "suite_super@hospital.local", "password": "NewStrongPassword456!"},
+            ).status_code,
+            200,
         )
 
     def test_patient_soft_delete_and_consent_preservation(self):

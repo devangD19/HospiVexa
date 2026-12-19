@@ -33,7 +33,7 @@ def get_campaigns():
 
 
 @campaign_bp.route("", methods=["POST"])
-@require_auth()
+@require_auth(roles=["super_admin", "admin", "campaign_manager"])
 def add_campaign():
     """Create a new WhatsApp campaign (draft or scheduled)."""
     data = request.get_json(silent=True)
@@ -58,7 +58,7 @@ def get_campaign(campaign_id):
 
 
 @campaign_bp.route("/<int:campaign_id>/send", methods=["POST"])
-@require_auth(roles=["super_admin", "admin"])
+@require_auth(roles=["super_admin", "admin", "campaign_manager"])
 def send_campaign(campaign_id):
     """Dispatch pending recipients of a campaign via WhatsApp Cloud API.
 
@@ -95,7 +95,7 @@ def send_campaign(campaign_id):
 
 
 @campaign_bp.route("/<int:campaign_id>/cancel", methods=["POST"])
-@require_auth(roles=["super_admin", "admin"])
+@require_auth(roles=["super_admin", "admin", "campaign_manager"])
 def cancel_existing_campaign(campaign_id):
     """Cancel a draft, scheduled, or paused campaign."""
     campaign = cancel_campaign(campaign_id)
@@ -109,7 +109,7 @@ def cancel_existing_campaign(campaign_id):
 
 
 @campaign_bp.route("/run-scheduled", methods=["POST"])
-@require_auth(roles=["super_admin", "admin"])
+@require_auth(roles=["super_admin", "admin", "campaign_manager"])
 def trigger_scheduled_campaigns():
     """Dispatch all scheduled campaigns whose UTC scheduled_at timestamp has passed."""
     result = run_due_scheduled_campaigns()

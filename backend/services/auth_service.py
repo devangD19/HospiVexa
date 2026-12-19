@@ -9,6 +9,29 @@ from config.settings import Config
 from database.db import db_cursor
 from services.errors import APIError
 
+ROLE_LABELS = {
+    "super_admin": "Super Admin",
+    "admin": "Hospital Admin",
+    "campaign_manager": "Campaign Manager",
+    "staff": "Viewer / Staff",
+}
+ALLOWED_ROLES = set(ROLE_LABELS.keys())
+ADMIN_MANAGEABLE_ROLES = {"campaign_manager", "staff"}
+
+
+def serialize_admin(admin):
+    """Return safe public user fields without password_hash or internal token metadata."""
+    role = admin["role"]
+    return {
+        "id": admin["id"],
+        "full_name": admin["full_name"],
+        "email": admin["email"],
+        "role": role,
+        "role_label": ROLE_LABELS.get(role, role),
+        "is_active": bool(admin.get("is_active", True)),
+        "created_at": admin.get("created_at"),
+    }
+
 
 def _get_jwt_secret():
     if has_app_context():
@@ -39,7 +62,7 @@ def verify_password(password, password_hash):
 
 
 def create_access_token(admin):
-    """Create a signed JWT token with unique jti for revocation support."""
+    """Create a signed JWT token with unique jti and token_version for global revocation."""
     now = datetime.now(timezone.utc)
     exp = now + timedelta(hours=_get_jwt_expiration_hours())
     payload = {
@@ -47,6 +70,7 @@ def create_access_token(admin):
         "sub": str(admin["id"]),
         "email": admin["email"],
         "role": admin["role"],
+        "tv": int(admin.get("token_version") or 1),
         "iat": now,
         "exp": exp,
     }
@@ -97,7 +121,7 @@ def revoke_token(jti, admin_id, exp_claim):
 
 
 def get_current_admin_from_header():
-    """Extract Bearer token from Authorization header, check revocation, and load active admin."""
+    """Extract Bearer token, check revocation & token_version, and load active user."""
     auth_header = request.headers.get("Authorization", "")
     if not auth_header.startswith("Bearer "):
         raise APIError("Missing or invalid Authorization header. Expected 'Bearer <token>'.", 401)
@@ -123,7 +147,7 @@ def get_current_admin_from_header():
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT id, full_name, email, role, is_active, created_at
+            SELECT id, full_name, email, role, is_active, token_version, created_at
             FROM admins
             WHERE id = %s
             """,
@@ -132,9 +156,16 @@ def get_current_admin_from_header():
         admin = cur.fetchone()
 
     if not admin:
-        raise APIError("Admin account no longer exists.", 401)
+        raise APIError("Account no longer exists.", 401)
     if not admin["is_active"]:
-        raise APIError("Admin account is deactivated.", 403)
+        raise APIError("This account is deactivated.", 403)
+
+    # Reject tokens issued prior to a password change / global session revocation
+    token_tv = payload.get("tv")
+    current_tv = int(admin.get("token_version") or 1)
+    if token_tv is not None and int(token_tv) != current_tv:
+        raise APIError("Session invalidated after password change. Please sign in again.", 401)
+
     if has_app_context():
         g.current_token_payload = payload
     return admin

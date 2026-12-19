@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { api } from '../api/client';
+import ForgotPasswordView from './ForgotPasswordView';
 import { BrandLogo, IconAlert, IconFileText, IconSend, IconShield } from './Icons';
 
-export default function LoginView({ initialized, onAuthenticated }) {
+export default function LoginView({ initialized, onAuthenticated, sessionNotice = '' }) {
   const [mode, setMode] = useState(initialized ? 'login' : 'register');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -65,108 +66,153 @@ export default function LoginView({ initialized, onAuthenticated }) {
             <div className="auth-pillar">
               <IconSend size={17} />
               <div>
-                <strong>Controlled Hospital Administration</strong>
-                Role-separated access across super admin, admin, and front-desk staff accounts.
+                <strong>Role-Based Hospital Workspace</strong>
+                Dedicated access levels for Super Admin, Hospital Admin, Campaign Manager, and Viewer / Staff.
               </div>
             </div>
           </div>
         </div>
 
         <div className="auth-footnote">
-          Administrative communication system · Non-diagnostic · Authorized staff only
+          Hospital communication system · Non-diagnostic · Authorized accounts only
         </div>
       </aside>
 
       <main className="auth-main">
         <div className="auth-card">
-          <div style={{ marginBottom: 20 }}>
-            <h1>{mode === 'register' ? 'Initial Super Admin Setup' : 'Sign in to Hospivexa'}</h1>
-            <p className="muted" style={{ margin: 0 }}>
-              {mode === 'register'
-                ? 'No administrator exists yet. Create the primary account to initialize this workspace.'
-                : 'Enter your hospital administrator credentials to continue.'}
-            </p>
-          </div>
-
-          {error && (
-            <div className="alert alert-error" style={{ marginBottom: 16 }}>
-              <IconAlert size={16} />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit}>
-            {mode === 'register' && (
-              <div className="field">
-                <label htmlFor="fullName">Full Name</label>
-                <input
-                  id="fullName"
-                  className="input"
-                  type="text"
-                  required
-                  autoComplete="name"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Dr. Ananya Verma"
-                />
+          {mode === 'forgot' ? (
+            <ForgotPasswordView
+              initialEmail={email}
+              onBack={() => {
+                setError('');
+                setMode('login');
+              }}
+            />
+          ) : (
+            <>
+              <div style={{ marginBottom: 20 }}>
+                <h1>{mode === 'register' ? 'Initial Super Admin Setup' : 'Sign in to Hospivexa'}</h1>
+                <p className="muted" style={{ margin: 0 }}>
+                  {mode === 'register'
+                    ? 'No administrator exists yet. Create the primary account to initialize this workspace.'
+                    : 'Access your hospital communication workspace using your registered account.'}
+                </p>
               </div>
-            )}
 
-            <div className="field">
-              <label htmlFor="email">Work Email</label>
-              <input
-                id="email"
-                className="input"
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@hospital.org"
-              />
-            </div>
+              {sessionNotice && !error && (
+                <div className="alert alert-info" style={{ marginBottom: 16 }}>
+                  <IconShield size={16} />
+                  <span>{sessionNotice}</span>
+                </div>
+              )}
 
-            <div className="field">
-              <label htmlFor="password">Password</label>
-              <input
-                id="password"
-                className="input"
-                type="password"
-                required
-                minLength={8}
-                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Minimum 8 characters"
-              />
-            </div>
+              {error && (
+                <div className="alert alert-error" style={{ marginBottom: 16 }}>
+                  <IconAlert size={16} />
+                  <span>{error}</span>
+                </div>
+              )}
 
-            <button
-              className="btn btn-primary"
-              type="submit"
-              disabled={loading}
-              style={{ width: '100%', marginTop: 8, padding: '10px 16px' }}
-            >
-              {loading
-                ? 'Signing in…'
-                : mode === 'register'
-                ? 'Create Super Admin Account'
-                : 'Sign In'}
-            </button>
-          </form>
+              <form onSubmit={handleSubmit}>
+                {mode === 'register' && (
+                  <div className="field">
+                    <label htmlFor="fullName">Full Name</label>
+                    <input
+                      id="fullName"
+                      className="input"
+                      type="text"
+                      required
+                      autoComplete="name"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Dr. Ananya Verma"
+                    />
+                  </div>
+                )}
 
-          {!initialized && (
-            <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border-subtle)', textAlign: 'center' }}>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setMode(mode === 'register' ? 'login' : 'register')}
-              >
-                {mode === 'register'
-                  ? 'Already initialized? Switch to Sign In'
-                  : 'Back to Initial Setup'}
-              </button>
-            </div>
+                <div className="field">
+                  <label htmlFor="email">Work Email</label>
+                  <input
+                    id="email"
+                    className="input"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="name@hospital.org"
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="password">Password</label>
+                  <input
+                    id="password"
+                    className="input"
+                    type="password"
+                    required
+                    minLength={8}
+                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimum 8 characters"
+                  />
+                </div>
+
+                {mode === 'login' && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -4, marginBottom: 14 }}>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{
+                        padding: '2px 4px',
+                        fontSize: 12.5,
+                        color: 'var(--sage)',
+                        background: 'transparent',
+                        border: 'none',
+                        cursor: 'pointer',
+                        fontWeight: 500,
+                        textDecoration: 'underline',
+                        textUnderlineOffset: 3,
+                      }}
+                      onClick={() => {
+                        setError('');
+                        setMode('forgot');
+                      }}
+                    >
+                      Forgot Password?
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  className="btn btn-primary"
+                  type="submit"
+                  disabled={loading}
+                  style={{ width: '100%', marginTop: mode === 'login' ? 2 : 8, padding: '10px 16px' }}
+                >
+                  {loading
+                    ? 'Signing in…'
+                    : mode === 'register'
+                    ? 'Create Super Admin Account'
+                    : 'Sign In'}
+                </button>
+              </form>
+
+              {!initialized && (
+                <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border-subtle)', textAlign: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setMode(mode === 'register' ? 'login' : 'register')}
+                  >
+                    {mode === 'register'
+                      ? 'Already initialized? Switch to Sign In'
+                      : 'Back to Initial Setup'}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </main>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
+import { canApproveTemplates, canEditTemplates } from '../utils/roles';
 import { IconAlert, IconCheckCircle } from './Icons';
 
 const EMPTY_TEMPLATE = {
@@ -28,7 +29,8 @@ export default function TemplatesView({ admin }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const canApprove = admin?.role === 'super_admin' || admin?.role === 'admin';
+  const canEdit = canEditTemplates(admin?.role);
+  const canApprove = canApproveTemplates(admin?.role);
 
   async function loadTemplates() {
     setError('');
@@ -142,14 +144,17 @@ export default function TemplatesView({ admin }) {
         <section className="card">
           <div className="card-header">
             <div>
-              <h3 className="card-title">{editingId ? 'Edit Template' : 'Create Template'}</h3>
+              <h3 className="card-title">{canEdit ? (editingId ? 'Edit Template' : 'Create Template') : 'Template Authoring'}</h3>
               <p className="card-desc">
-                Header and body placeholders are numbered sequentially starting at <code>{'{{1}}'}</code>.
+                {canEdit
+                  ? <>Header and body placeholders are numbered sequentially starting at <code>{'{{1}}'}</code>.</>
+                  : 'Your Viewer / Staff role has read-only access to message templates.'}
               </p>
             </div>
           </div>
 
-          <form onSubmit={handleSubmit}>
+          {canEdit ? (
+            <form onSubmit={handleSubmit}>
             <div className="form-grid">
               <div className="field">
                 <label>Template Name *</label>
@@ -245,6 +250,11 @@ export default function TemplatesView({ admin }) {
               )}
             </div>
           </form>
+          ) : (
+            <div className="alert alert-info">
+              Contact a Campaign Manager or Hospital Admin to create or edit WhatsApp templates.
+            </div>
+          )}
         </section>
 
         <aside className="card">
@@ -345,9 +355,11 @@ export default function TemplatesView({ admin }) {
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => handlePreview(t)}>
                           Preview
                         </button>
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleEdit(t)}>
-                          Edit
-                        </button>
+                        {canEdit && (
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleEdit(t)}>
+                            Edit
+                          </button>
+                        )}
                         {canApprove && (
                           <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDelete(t)}>
                             Delete

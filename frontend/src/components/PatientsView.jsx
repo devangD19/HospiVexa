@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
+import { canDeleteRecords, canEditPatients, canManageOptIn as roleCanManageOptIn } from '../utils/roles';
 import { IconAlert, IconCheckCircle } from './Icons';
 
 const EMPTY_FORM = {
@@ -40,7 +41,9 @@ export default function PatientsView({ admin }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const canManageOptIn = admin?.role === 'super_admin' || admin?.role === 'admin';
+  const canEdit = canEditPatients(admin?.role);
+  const canManageOptIn = roleCanManageOptIn(admin?.role);
+  const canArchive = canDeleteRecords(admin?.role);
 
   async function loadPatients(targetPage = page) {
     setLoading(true);
@@ -197,9 +200,11 @@ export default function PatientsView({ admin }) {
           <button type="button" className="btn btn-secondary" onClick={handleDownloadTemplate}>
             CSV Template
           </button>
-          <button type="button" className="btn btn-primary" onClick={startCreate}>
-            Add Contact
-          </button>
+          {canEdit && (
+            <button type="button" className="btn btn-primary" onClick={startCreate}>
+              Add Contact
+            </button>
+          )}
         </div>
       </div>
 
@@ -396,9 +401,11 @@ export default function PatientsView({ admin }) {
                     </td>
                     <td>
                       <div className="row-actions">
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => startEdit(p)}>
-                          Edit
-                        </button>
+                        {canEdit && (
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => startEdit(p)}>
+                            Edit
+                          </button>
+                        )}
                         {(p.consent_status === 'opted_in' || canManageOptIn) && (
                           <button
                             type="button"
@@ -408,7 +415,7 @@ export default function PatientsView({ admin }) {
                             {p.consent_status === 'opted_in' ? 'Opt Out' : 'Opt In'}
                           </button>
                         )}
-                        {canManageOptIn && (
+                        {canArchive && (
                           <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDelete(p)}>
                             Archive
                           </button>
@@ -447,72 +454,74 @@ export default function PatientsView({ admin }) {
         </div>
       </section>
 
-      <section className="card">
-        <div className="card-header" style={{ marginBottom: 12 }}>
-          <div>
-            <h3 className="card-title">Bulk CSV Import</h3>
-            <p className="card-desc">
-              UTF-8 CSV files up to 5,000 rows. Rows without a <code>consent_status</code> default to{' '}
-              <code>pending</code>.
-            </p>
-          </div>
-        </div>
-        <form onSubmit={handleCsvUpload} className="toolbar">
-          <input
-            type="file"
-            accept=".csv"
-            className="file-input"
-            onChange={(e) => setCsvFile(e.target.files?.[0] || null)}
-          />
-          <select
-            className="select"
-            style={{ maxWidth: 215 }}
-            value={duplicateMode}
-            onChange={(e) => setDuplicateMode(e.target.value)}
-          >
-            <option value="skip">Duplicate Phones: Skip</option>
-            <option value="update">Duplicate Phones: Update</option>
-          </select>
-          <button type="submit" className="btn btn-primary">
-            Upload &amp; Import
-          </button>
-        </form>
-
-        {csvSummary && (
-          <div style={{ marginTop: 14 }}>
-            <div className="alert alert-info">
-              <div className="tabular">
-                Inserted: <strong>{csvSummary.inserted}</strong> · Updated:{' '}
-                <strong>{csvSummary.updated}</strong> · Skipped:{' '}
-                <strong>{csvSummary.skipped}</strong> · Failed:{' '}
-                <strong>{csvSummary.failed_count}</strong>
-              </div>
+      {canEdit && (
+        <section className="card">
+          <div className="card-header" style={{ marginBottom: 12 }}>
+            <div>
+              <h3 className="card-title">Bulk CSV Import</h3>
+              <p className="card-desc">
+                UTF-8 CSV files up to 5,000 rows. Rows without a <code>consent_status</code> default to{' '}
+                <code>pending</code>.
+              </p>
             </div>
-            {csvSummary.errors?.length > 0 && (
-              <div className="table-wrap" style={{ marginTop: 12, border: '1px solid var(--border)', borderRadius: 'var(--radius)' }}>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>CSV Row</th>
-                      <th>Phone</th>
-                      <th>Reason</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {csvSummary.errors.map((err, idx) => (
-                      <tr key={idx}>
-                        <td className="tabular">{err.row}</td>
-                        <td className="tabular">{err.phone_number || '—'}</td>
-                        <td>{err.reason}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
           </div>
-        )}
-      </section>
+          <form onSubmit={handleCsvUpload} className="toolbar">
+            <input
+              type="file"
+              accept=".csv"
+              className="file-input"
+              onChange={(e) => setCsvFile(e.target.files?.[0] || null)}
+            />
+            <select
+              className="select"
+              style={{ maxWidth: 215 }}
+              value={duplicateMode}
+              onChange={(e) => setDuplicateMode(e.target.value)}
+            >
+              <option value="skip">Duplicate Phones: Skip</option>
+              <option value="update">Duplicate Phones: Update</option>
+            </select>
+            <button type="submit" className="btn btn-primary">
+              Upload &amp; Import
+            </button>
+          </form>
+
+          {csvSummary && (
+            <div style={{ marginTop: 14 }}>
+              <div className="alert alert-info">
+                <div className="tabular">
+                  Inserted: <strong>{csvSummary.inserted}</strong> · Updated:{' '}
+                  <strong>{csvSummary.updated}</strong> · Skipped:{' '}
+                  <strong>{csvSummary.skipped}</strong> · Failed:{' '}
+                  <strong>{csvSummary.failed_count}</strong>
+                </div>
+              </div>
+              {csvSummary.errors?.length > 0 && (
+                <div className="table-wrap" style={{ marginTop: 12, border: '1px solid var(--border)', borderRadius: 'var(--radius)' }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>CSV Row</th>
+                        <th>Phone</th>
+                        <th>Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {csvSummary.errors.map((err, idx) => (
+                        <tr key={idx}>
+                          <td className="tabular">{err.row}</td>
+                          <td className="tabular">{err.phone_number || '—'}</td>
+                          <td>{err.reason}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

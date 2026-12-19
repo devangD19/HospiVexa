@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
+import { canDeleteRecords, canManageCampaigns } from '../utils/roles';
 import { IconAlert, IconCheckCircle } from './Icons';
 
 function statusBadge(status) {
@@ -27,7 +28,8 @@ export default function CampaignsView({ admin }) {
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const canDispatch = admin?.role === 'super_admin' || admin?.role === 'admin';
+  const canDispatch = canManageCampaigns(admin?.role);
+  const canDelete = canDeleteRecords(admin?.role);
 
   async function loadAll() {
     setError('');
@@ -173,20 +175,21 @@ export default function CampaignsView({ admin }) {
         </div>
       )}
 
-      <section className="card">
-        <div className="card-header">
-          <div>
-            <h3 className="card-title">Create New Campaign</h3>
-            <p className="card-desc">Scheduled times are converted to UTC automatically before storage.</p>
+      {canDispatch && (
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">Create New Campaign</h3>
+              <p className="card-desc">Scheduled times are converted to UTC automatically before storage.</p>
+            </div>
           </div>
-        </div>
 
-        {templates.length === 0 ? (
-          <div className="alert alert-info">
-            Create and approve at least one template in Message Templates before creating a campaign.
-          </div>
-        ) : (
-          <form onSubmit={handleCreate}>
+          {templates.length === 0 ? (
+            <div className="alert alert-info">
+              Create and approve at least one template in Message Templates before creating a campaign.
+            </div>
+          ) : (
+            <form onSubmit={handleCreate}>
             <div className="form-grid">
               <div className="field">
                 <label>Campaign Name *</label>
@@ -298,6 +301,7 @@ export default function CampaignsView({ admin }) {
           </form>
         )}
       </section>
+      )}
 
       <section className="card card-flush">
         <div className="card-header">
@@ -354,7 +358,7 @@ export default function CampaignsView({ admin }) {
                             Cancel
                           </button>
                         )}
-                        {canDispatch && (c.status === 'draft' || c.status === 'cancelled') && (
+                        {canDelete && (c.status === 'draft' || c.status === 'cancelled') && (
                           <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDelete(c.id)}>
                             Delete
                           </button>

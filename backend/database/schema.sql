@@ -6,8 +6,10 @@ CREATE TABLE IF NOT EXISTS admins (
     full_name VARCHAR(120) NOT NULL,
     email VARCHAR(190) NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
-    role ENUM('super_admin', 'admin', 'staff') NOT NULL DEFAULT 'admin',
+    role ENUM('super_admin', 'admin', 'campaign_manager', 'staff') NOT NULL DEFAULT 'staff',
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    token_version INT NOT NULL DEFAULT 1,
+    password_changed_at DATETIME NULL DEFAULT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uq_admins_email (email)
