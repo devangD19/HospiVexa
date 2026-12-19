@@ -1,3 +1,4 @@
+import json
 from flask import Blueprint, Response, g, jsonify, request
 
 from services.audit_service import log_admin_action
@@ -6,8 +7,10 @@ from services.errors import APIError
 from services.patient_service import (
     create_patient,
     delete_patient,
+    export_patients_csv,
     get_patient_by_id,
     import_patients_from_csv,
+    list_hospital_tags,
     list_patients,
     restore_patient,
     update_patient,
@@ -28,13 +31,44 @@ def get_patients():
         hospital_id=g.hospital_id,
         search=request.args.get("search"),
         department=request.args.get("department"),
+        category=request.args.get("category"),
         consent_status=request.args.get("consent_status"),
+        tag=request.args.get("tag"),
+        gender=request.args.get("gender"),
+        min_age=request.args.get("min_age"),
+        max_age=request.args.get("max_age"),
+        sort_by=request.args.get("sort_by", "id"),
+        sort_dir=request.args.get("sort_dir", "desc"),
         page=page,
         limit=limit,
         offset=offset,
         include_deleted=include_deleted,
     )
     return jsonify(result), 200
+
+
+@patient_bp.route("/tags", methods=["GET"])
+@require_hospital_access()
+def get_tags():
+    """Return distinct normalized tags and patient counts for this hospital."""
+    return jsonify({"tags": list_hospital_tags(g.hospital_id)}), 200
+
+
+@patient_bp.route("/export-csv", methods=["GET"])
+@require_hospital_access()
+def download_patients_csv():
+    """Export active patients in the caller's hospital as a formula-safe CSV."""
+    csv_text = export_patients_csv(
+        hospital_id=g.hospital_id,
+        consent_status=request.args.get("consent_status"),
+        department=request.args.get("department"),
+        tag=request.args.get("tag"),
+    )
+    return Response(
+        csv_text,
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=hospital_patients_export.csv"},
+    )
 
 
 @patient_bp.route("", methods=["POST"])
@@ -137,9 +171,9 @@ def restore_deleted_patient(patient_id):
 def download_csv_template():
     """Return a downloadable sample CSV template for patient contact imports."""
     csv_sample = (
-        "full_name,phone_number,patient_code,preferred_language,department,tags,consent_status,notes\n"
-        "Aarav Sharma,+919876543210,PAT-1001,en,Cardiology,outpatient;annual-checkup,pending,Prefers morning reminders\n"
-        "Priya Nair,+919123456780,PAT-1002,en,Pediatrics,vaccination,opted_in,\n"
+        "full_name,phone_number,email,date_of_birth,age,gender,patient_code,preferred_language,department,category,tags,consent_status,notes\n"
+        "Aarav Sharma,+919876543210,aarav@example.com,1988-05-14,38,male,PAT-1001,en,Cardiology,outpatient,outpatient;annual-checkup,pending,Prefers morning reminders\n"
+        "Priya Nair,+919123456780,priya@example.com,,31,female,PAT-1002,en,Pediatrics,preventive,vaccination,opted_in,\n"
     )
     return Response(
         csv_sample,
@@ -151,17 +185,24 @@ def download_csv_template():
 @patient_bp.route("/import-csv", methods=["POST"])
 @require_hospital_access(roles=["admin", "campaign_manager"])
 def upload_patients_csv():
-    """Validate and bulk import patient contacts from a CSV file."""
+    """Validate and bulk import patient contacts from a CSV file with optional column mapping."""
     uploaded = request.files.get("file")
     if not uploaded or not uploaded.filename:
         raise APIError("Please upload a CSV file in the 'file' form field.", 400)
-
     if not uploaded.filename.lower().endswith(".csv"):
         raise APIError("Only .csv files are accepted.", 400)
 
     file_bytes = uploaded.read()
     if not file_bytes:
         raise APIError("Uploaded CSV file is empty.", 400)
+
+    column_mapping = None
+    raw_map = request.form.get("column_mapping")
+    if raw_map:
+        try:
+            column_mapping = json.loads(raw_map)
+        except json.JSONDecodeError as exc:
+            raise APIError("column_mapping must be valid JSON.", 400) from exc
 
     duplicate_mode = (request.form.get("duplicate_mode") or "skip").strip().lower()
     summary = import_patients_from_csv(
@@ -170,6 +211,7 @@ def upload_patients_csv():
         admin_id=g.current_admin["id"],
         duplicate_mode=duplicate_mode,
         actor_role=g.current_admin["role"],
+        column_mapping=column_mapping,
     )
     log_admin_action(
         g.current_admin["id"],

@@ -101,6 +101,12 @@ class Config:
     CAMPAIGN_DISPATCH_MAX_RETRIES = max(0, min(int(os.getenv("CAMPAIGN_DISPATCH_MAX_RETRIES", "2")), 5))
     CAMPAIGN_DISPATCH_BACKOFF_SECONDS = float(os.getenv("CAMPAIGN_DISPATCH_BACKOFF_SECONDS", "0.5"))
     CAMPAIGN_DISPATCH_RATE_DELAY_SECONDS = float(os.getenv("CAMPAIGN_DISPATCH_RATE_DELAY_SECONDS", "0.02"))
+    DISPATCH_JOB_MAX_ATTEMPTS = max(1, min(int(os.getenv("DISPATCH_JOB_MAX_ATTEMPTS", "3")), 6))
+    DISPATCH_STALE_LOCK_SECONDS = max(30, int(os.getenv("DISPATCH_STALE_LOCK_SECONDS", "120")))
+
+    # Credential encryption at rest (Fernet key; required in production)
+    CREDENTIALS_ENCRYPTION_KEY = os.getenv("CREDENTIALS_ENCRYPTION_KEY", "").strip()
+    _USING_EPHEMERAL_ENCRYPTION_KEY = not bool(CREDENTIALS_ENCRYPTION_KEY)
 
     # Private document storage (outside publicly served frontend directory)
     PRIVATE_STORAGE_DIR = Path(
@@ -161,6 +167,8 @@ class Config:
                 errors.append("JWT_SECRET_KEY must be explicitly set to a strong secret (>= 32 chars) in production.")
             if secret_key == jwt_secret:
                 errors.append("JWT_SECRET_KEY must be different from SECRET_KEY in production.")
+            if cls._USING_EPHEMERAL_ENCRYPTION_KEY:
+                errors.append("CREDENTIALS_ENCRYPTION_KEY (Fernet key) must be set in production.")
             if allow_unsigned:
                 errors.append("ALLOW_UNSIGNED_WEBHOOKS must be false in production.")
             if cls.is_whatsapp_configured() and not wa_secret:

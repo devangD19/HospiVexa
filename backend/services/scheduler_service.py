@@ -5,6 +5,7 @@ import time
 
 from database.db import db_cursor
 from services.campaign_service import dispatch_campaign
+from services.dispatch_queue_service import process_dispatch_queue
 from services.errors import APIError
 
 logger = logging.getLogger(__name__)
@@ -88,6 +89,7 @@ def start_background_scheduler(app, interval_seconds=30):
             try:
                 with app.app_context():
                     run_due_scheduled_campaigns()
+                    process_dispatch_queue(batch_size=25)
             except Exception as exc:
                 logger.warning("Scheduler loop error: %s", exc)
             time.sleep(interval_seconds)

@@ -1,9 +1,16 @@
 from flask import Blueprint, g, jsonify, request
 
-from config.settings import Config
+from services.audit_service import log_admin_action
 from services.auth_service import require_hospital_access
+from services.errors import APIError
 from services.validation import normalize_phone_number, validate_required_fields
-from services.whatsapp_service import build_template_payload, sync_templates_from_meta
+from services.whatsapp_service import (
+    build_template_payload,
+    get_hospital_whatsapp_status,
+    sync_templates_from_meta,
+    upsert_hospital_whatsapp_config,
+    validate_hospital_whatsapp_config,
+)
 
 whatsapp_bp = Blueprint("whatsapp", __name__, url_prefix="/api/whatsapp")
 
@@ -11,23 +18,59 @@ whatsapp_bp = Blueprint("whatsapp", __name__, url_prefix="/api/whatsapp")
 @whatsapp_bp.route("/status", methods=["GET"])
 @require_hospital_access(allow_unverified=True)
 def whatsapp_status():
-    """Report Meta WhatsApp Business Cloud API configuration status without exposing secrets."""
-    return jsonify({
-        "api_version": Config.WHATSAPP_API_VERSION,
-        "configured": Config.is_whatsapp_configured(),
-        "has_phone_number_id": bool(Config.WHATSAPP_PHONE_NUMBER_ID),
-        "has_business_account_id": bool(Config.WHATSAPP_BUSINESS_ACCOUNT_ID),
-        "has_access_token": bool(Config.WHATSAPP_ACCESS_TOKEN),
-        "has_webhook_verify_token": bool(Config.WHATSAPP_WEBHOOK_VERIFY_TOKEN),
-        "has_app_secret": bool(Config.WHATSAPP_APP_SECRET),
-        "webhook_fail_closed": not Config.ALLOW_UNSIGNED_WEBHOOKS or Config.is_production(),
-    }), 200
+    """Return hospital-specific Meta Cloud API status WITHOUT exposing secrets."""
+    return jsonify(get_hospital_whatsapp_status(g.hospital_id)), 200
+
+
+@whatsapp_bp.route("/config", methods=["GET"])
+@require_hospital_access(roles=["admin"])
+def get_config():
+    """Return non-secret hospital WhatsApp configuration metadata."""
+    return jsonify({"config": get_hospital_whatsapp_status(g.hospital_id)}), 200
+
+
+@whatsapp_bp.route("/config", methods=["PUT"])
+@require_hospital_access(roles=["admin"])
+def save_config():
+    """Create or update encrypted WhatsApp Cloud API credentials for the caller's hospital."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise APIError("Request body must be a valid JSON object.", 400)
+    config = upsert_hospital_whatsapp_config(g.hospital_id, data, updated_by=g.current_admin["id"])
+    log_admin_action(
+        g.current_admin["id"],
+        "whatsapp.config_updated",
+        resource_type="hospital_whatsapp_config",
+        resource_id=g.hospital_id,
+        details={
+            "hospital_id": g.hospital_id,
+            "has_access_token": config["has_access_token"],
+            "has_app_secret": config["has_app_secret"],
+            "is_active": config["is_active"],
+        },
+    )
+    return jsonify({"message": "WhatsApp configuration saved securely.", "config": config}), 200
+
+
+@whatsapp_bp.route("/config/validate", methods=["POST"])
+@require_hospital_access(roles=["admin"])
+def validate_config():
+    """Perform a safe read-only check against Meta Graph API (never sends a message)."""
+    result = validate_hospital_whatsapp_config(g.hospital_id)
+    log_admin_action(
+        g.current_admin["id"],
+        "whatsapp.config_validated",
+        resource_type="hospital_whatsapp_config",
+        resource_id=g.hospital_id,
+        details={"hospital_id": g.hospital_id, "status": result["status"]},
+    )
+    return jsonify(result), 200
 
 
 @whatsapp_bp.route("/sync-templates", methods=["POST"])
 @require_hospital_access(roles=["admin"])
 def sync_templates():
-    """Sync templates from Meta WhatsApp Business Account."""
+    """Sync templates from the hospital's Meta WhatsApp Business Account."""
     result = sync_templates_from_meta(hospital_id=g.hospital_id, admin_id=g.current_admin["id"])
     return jsonify({
         "message": f"Synced {result['synced_count']} template(s) from Meta.",

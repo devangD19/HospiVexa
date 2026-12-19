@@ -10,6 +10,7 @@ from routes.hospital_routes import hospital_bp
 from routes.legal_routes import legal_bp
 from routes.patient_routes import patient_bp
 from routes.platform_routes import platform_bp
+from routes.segment_routes import segment_bp
 from routes.system_routes import system_bp
 from routes.template_routes import template_bp
 from routes.webhook_routes import webhook_bp
@@ -82,6 +83,7 @@ def create_app(start_scheduler=False, config_overrides=None):
     app.register_blueprint(system_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(patient_bp)
+    app.register_blueprint(segment_bp)
     app.register_blueprint(template_bp)
     app.register_blueprint(whatsapp_bp)
     app.register_blueprint(campaign_bp)

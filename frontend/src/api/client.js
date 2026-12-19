@@ -133,13 +133,36 @@ export const api = {
   updatePatientConsent: (id, payload) =>
     request(`/api/patients/${id}/consent`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deletePatient: (id) => request(`/api/patients/${id}`, { method: 'DELETE' }),
-  importPatientsCsv: (file, duplicateMode = 'skip') => {
+  getPatientTags: () => request('/api/patients/tags'),
+  exportPatientsCsv: (params = {}) => {
+    const query = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+    ).toString();
+    return request(`/api/patients/export-csv${query ? `?${query}` : ''}`, { rawResponse: true });
+  },
+  importPatientsCsv: (file, duplicateMode = 'skip', columnMapping = null) => {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('duplicate_mode', duplicateMode);
+    if (columnMapping) {
+      formData.append('column_mapping', JSON.stringify(columnMapping));
+    }
     return request('/api/patients/import-csv', { method: 'POST', body: formData });
   },
   downloadCsvTemplate: () => request('/api/patients/csv-template', { rawResponse: true }),
+
+  // Patient Segments
+  getSegments: () => request('/api/segments'),
+  previewSegment: (filterRules) =>
+    request('/api/segments/preview', {
+      method: 'POST',
+      body: JSON.stringify({ filter_rules: filterRules }),
+    }),
+  createSegment: (payload) =>
+    request('/api/segments', { method: 'POST', body: JSON.stringify(payload) }),
+  updateSegment: (id, payload) =>
+    request(`/api/segments/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteSegment: (id) => request(`/api/segments/${id}`, { method: 'DELETE' }),
 
   getTemplates: (params = {}) => {
     const query = new URLSearchParams(
@@ -159,6 +182,10 @@ export const api = {
     }),
 
   getWhatsappStatus: () => request('/api/whatsapp/status'),
+  getWhatsappConfig: () => request('/api/whatsapp/config'),
+  saveWhatsappConfig: (payload) =>
+    request('/api/whatsapp/config', { method: 'PUT', body: JSON.stringify(payload) }),
+  validateWhatsappConfig: () => request('/api/whatsapp/config/validate', { method: 'POST' }),
   syncWhatsappTemplates: () => request('/api/whatsapp/sync-templates', { method: 'POST' }),
 
   getCampaigns: (params = {}) => {
@@ -170,6 +197,11 @@ export const api = {
   getCampaign: (id) => request(`/api/campaigns/${id}`),
   createCampaign: (payload) =>
     request('/api/campaigns', { method: 'POST', body: JSON.stringify(payload) }),
+  updateCampaign: (id, payload) =>
+    request(`/api/campaigns/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  duplicateCampaign: (id) => request(`/api/campaigns/${id}/duplicate`, { method: 'POST' }),
+  previewCampaign: (id) => request(`/api/campaigns/${id}/preview`),
+  approveCampaign: (id) => request(`/api/campaigns/${id}/approve`, { method: 'POST' }),
   sendCampaign: (id) => request(`/api/campaigns/${id}/send`, { method: 'POST' }),
   cancelCampaign: (id) => request(`/api/campaigns/${id}/cancel`, { method: 'POST' }),
   deleteCampaign: (id) => request(`/api/campaigns/${id}`, { method: 'DELETE' }),

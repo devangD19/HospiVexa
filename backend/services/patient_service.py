@@ -1,13 +1,26 @@
 import csv
+from datetime import date
 import io
+import re
 from mysql.connector import IntegrityError
 from database.db import db_cursor
 from services.errors import APIError
-from services.validation import normalize_phone_number
+from services.validation import normalize_phone_number, sanitize_csv_cell, validate_email
 
 ALLOWED_CONSENT_STATUSES = {"opted_in", "opted_out", "pending"}
 DEFAULT_CONSENT_STATUS = "pending"
+ALLOWED_GENDERS = {"female", "male", "other", "prefer_not_to_say"}
 MAX_CSV_ROWS = 5000
+
+_SORT_COLUMNS = {
+    "id": "id",
+    "full_name": "full_name",
+    "created_at": "created_at",
+    "department": "department",
+    "consent_status": "consent_status",
+    "age": "age",
+}
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def validate_consent_status(status_value, default=DEFAULT_CONSENT_STATUS):
@@ -22,6 +35,74 @@ def validate_consent_status(status_value, default=DEFAULT_CONSENT_STATUS):
     return status
 
 
+def _parse_dob_and_age(dob_raw, age_raw):
+    dob = None
+    if dob_raw is not None and str(dob_raw).strip() != "":
+        s = str(dob_raw).strip()
+        if not _DATE_RE.match(s):
+            raise APIError("date_of_birth must be in YYYY-MM-DD format.", 400)
+        try:
+            dob_date = date.fromisoformat(s)
+        except ValueError as exc:
+            raise APIError("date_of_birth is not a valid calendar date.", 400) from exc
+        if dob_date > date.today():
+            raise APIError("date_of_birth cannot be in the future.", 400)
+        dob = s
+        today = date.today()
+        computed_age = today.year - dob_date.year - ((today.month, today.day) < (dob_date.month, dob_date.day))
+        return dob, max(0, min(130, computed_age))
+
+    age = None
+    if age_raw is not None and str(age_raw).strip() != "":
+        try:
+            age = int(age_raw)
+        except (TypeError, ValueError) as exc:
+            raise APIError("age must be an integer between 0 and 130.", 400) from exc
+        if age < 0 or age > 130:
+            raise APIError("age must be between 0 and 130.", 400)
+    return dob, age
+
+
+def _clean_gender(gender_raw):
+    if gender_raw is None or str(gender_raw).strip() == "":
+        return None
+    g = str(gender_raw).strip().lower().replace(" ", "_")
+    if g not in ALLOWED_GENDERS:
+        raise APIError(f"Invalid gender '{g}'. Allowed: {', '.join(sorted(ALLOWED_GENDERS))}.", 400)
+    return g
+
+
+def parse_tags_list(raw_tags):
+    if raw_tags is None:
+        return []
+    if isinstance(raw_tags, list):
+        tokens = raw_tags
+    else:
+        tokens = re.split(r"[;,]+", str(raw_tags))
+    seen = []
+    for t in tokens:
+        clean = str(t).strip().lower()[:60]
+        if clean and clean not in seen:
+            seen.append(clean)
+    return seen[:20]
+
+
+def _sync_patient_tags(cur, hospital_id, patient_id, tags_list):
+    cur.execute(
+        "DELETE FROM patient_tags WHERE hospital_id = %s AND patient_id = %s",
+        (hospital_id, patient_id),
+    )
+    for tag in tags_list:
+        cur.execute(
+            """
+            INSERT INTO patient_tags (hospital_id, patient_id, tag)
+            VALUES (%s, %s, %s)
+            ON DUPLICATE KEY UPDATE id = id
+            """,
+            (hospital_id, patient_id, tag),
+        )
+
+
 def log_consent_change(cur, patient_id, previous_status, new_status, source, reason=None, changed_by=None, hospital_id=None):
     """Record a consent state transition in consent_audit_logs."""
     cur.execute(
@@ -34,7 +115,39 @@ def log_consent_change(cur, patient_id, previous_status, new_status, source, rea
     )
 
 
-def list_patients(hospital_id, search=None, department=None, consent_status=None, page=1, limit=25, offset=0, include_deleted=False):
+def list_hospital_tags(hospital_id):
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT pt.tag, COUNT(*) AS patient_count
+            FROM patient_tags pt
+            JOIN patients p ON pt.patient_id = p.id
+            WHERE pt.hospital_id = %s AND p.deleted_at IS NULL
+            GROUP BY pt.tag
+            ORDER BY pt.tag ASC
+            """,
+            (hospital_id,),
+        )
+        return cur.fetchall()
+
+
+def list_patients(
+    hospital_id,
+    search=None,
+    department=None,
+    category=None,
+    consent_status=None,
+    tag=None,
+    gender=None,
+    min_age=None,
+    max_age=None,
+    sort_by="id",
+    sort_dir="desc",
+    page=1,
+    limit=25,
+    offset=0,
+    include_deleted=False,
+):
     """Query paginated patient contacts strictly scoped to hospital_id."""
     where_clauses = ["hospital_id = %s"]
     params = [hospital_id]
@@ -45,20 +158,51 @@ def list_patients(hospital_id, search=None, department=None, consent_status=None
     if search:
         like_term = f"%{search.strip()}%"
         where_clauses.append(
-            "(full_name LIKE %s OR phone_number LIKE %s OR patient_code LIKE %s OR tags LIKE %s)"
+            "(full_name LIKE %s OR phone_number LIKE %s OR email LIKE %s OR patient_code LIKE %s OR tags LIKE %s)"
         )
-        params.extend([like_term, like_term, like_term, like_term])
+        params.extend([like_term, like_term, like_term, like_term, like_term])
 
     if department:
         where_clauses.append("department = %s")
         params.append(department.strip())
+
+    if category:
+        where_clauses.append("category = %s")
+        params.append(category.strip())
 
     if consent_status:
         status = validate_consent_status(consent_status)
         where_clauses.append("consent_status = %s")
         params.append(status)
 
-    where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+    if gender:
+        where_clauses.append("gender = %s")
+        params.append(_clean_gender(gender))
+
+    if min_age is not None and str(min_age).strip() != "":
+        try:
+            where_clauses.append("age >= %s")
+            params.append(int(min_age))
+        except ValueError as exc:
+            raise APIError("min_age must be an integer.", 400) from exc
+
+    if max_age is not None and str(max_age).strip() != "":
+        try:
+            where_clauses.append("age <= %s")
+            params.append(int(max_age))
+        except ValueError as exc:
+            raise APIError("max_age must be an integer.", 400) from exc
+
+    if tag:
+        clean_tag = tag.strip().lower()
+        where_clauses.append(
+            "EXISTS (SELECT 1 FROM patient_tags pt WHERE pt.patient_id = patients.id AND pt.hospital_id = %s AND pt.tag = %s)"
+        )
+        params.extend([hospital_id, clean_tag])
+
+    order_col = _SORT_COLUMNS.get((sort_by or "id").strip().lower(), "id")
+    order_dir = "ASC" if (sort_dir or "desc").strip().lower() == "asc" else "DESC"
+    where_sql = f"WHERE {' AND '.join(where_clauses)}"
 
     with db_cursor() as cur:
         cur.execute(f"SELECT COUNT(*) AS total FROM patients {where_sql}", tuple(params))
@@ -66,12 +210,12 @@ def list_patients(hospital_id, search=None, department=None, consent_status=None
 
         cur.execute(
             f"""
-            SELECT id, patient_code, full_name, phone_number, preferred_language,
-                   department, tags, consent_status, consent_updated_at,
-                   opt_out_reason, notes, deleted_at, created_at, updated_at
+            SELECT id, patient_code, full_name, phone_number, email, date_of_birth, age, gender,
+                   preferred_language, department, category, tags, consent_status,
+                   consent_updated_at, opt_out_reason, notes, deleted_at, created_at, updated_at
             FROM patients
             {where_sql}
-            ORDER BY id DESC
+            ORDER BY {order_col} {order_dir}
             LIMIT %s OFFSET %s
             """,
             tuple(params + [limit, offset]),
@@ -88,10 +232,21 @@ def list_patients(hospital_id, search=None, department=None, consent_status=None
         )
         departments = [r["department"] for r in cur.fetchall()]
 
+        cur.execute(
+            """
+            SELECT DISTINCT category FROM patients
+            WHERE hospital_id = %s AND deleted_at IS NULL AND category IS NOT NULL AND category != ''
+            ORDER BY category ASC
+            """,
+            (hospital_id,),
+        )
+        categories = [r["category"] for r in cur.fetchall()]
+
     total_pages = max(1, (total + limit - 1) // limit)
     return {
         "patients": rows,
         "departments": departments,
+        "categories": categories,
         "pagination": {
             "page": page,
             "limit": limit,
@@ -102,15 +257,20 @@ def list_patients(hospital_id, search=None, department=None, consent_status=None
 
 
 def create_patient(hospital_id, data, admin_id, actor_role="admin"):
-    """Create a single patient contact with normalized phone number and consent log."""
+    """Create a single patient contact with normalized phone number, tags, and consent log."""
     full_name = data["full_name"].strip()
     if not full_name:
         raise APIError("full_name cannot be empty.", 400)
     phone_number = normalize_phone_number(data["phone_number"])
+    email = validate_email(data["email"]) if (data.get("email") or "").strip() else None
+    dob, age = _parse_dob_and_age(data.get("date_of_birth"), data.get("age"))
+    gender = _clean_gender(data.get("gender"))
     patient_code = (data.get("patient_code") or "").strip() or None
     preferred_language = (data.get("preferred_language") or "en").strip()[:20]
     department = (data.get("department") or "").strip()[:100] or None
-    tags = (data.get("tags") or "").strip()[:255] or None
+    category = (data.get("category") or "").strip()[:80] or None
+    tag_list = parse_tags_list(data.get("tags"))
+    tags_str = ";".join(tag_list)[:255] or None
     consent_status = validate_consent_status(data.get("consent_status"), default=DEFAULT_CONSENT_STATUS)
     if actor_role not in {"super_admin", "admin"} and consent_status == "opted_in":
         raise APIError("Only Super Admin or Hospital Admin can set patient consent to opted_in.", 403)
@@ -129,32 +289,37 @@ def create_patient(hospital_id, data, admin_id, actor_role="admin"):
                     "A soft-deleted patient contact with this phone number exists. Restore it instead.",
                     409,
                 )
-            raise APIError("A patient contact with this phone number already exists.", 409)
+            raise APIError("A patient contact with this phone number already exists in your hospital.", 409)
         if patient_code:
             cur.execute(
                 "SELECT id FROM patients WHERE hospital_id = %s AND patient_code = %s",
                 (hospital_id, patient_code),
             )
             if cur.fetchone():
-                raise APIError("A patient contact with this patient_code already exists.", 409)
+                raise APIError("A patient contact with this patient_code already exists in your hospital.", 409)
 
     try:
         with db_cursor(commit=True) as cur:
             cur.execute(
                 """
                 INSERT INTO patients
-                    (hospital_id, patient_code, full_name, phone_number, preferred_language,
-                     department, tags, consent_status, opt_out_reason, notes, created_by)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    (hospital_id, patient_code, full_name, phone_number, email, date_of_birth, age, gender,
+                     preferred_language, department, category, tags, consent_status, opt_out_reason, notes, created_by)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     hospital_id,
                     patient_code,
                     full_name,
                     phone_number,
+                    email,
+                    dob,
+                    age,
+                    gender,
                     preferred_language,
                     department,
-                    tags,
+                    category,
+                    tags_str,
                     consent_status,
                     opt_out_reason,
                     notes,
@@ -162,6 +327,7 @@ def create_patient(hospital_id, data, admin_id, actor_role="admin"):
                 ),
             )
             patient_id = cur.lastrowid
+            _sync_patient_tags(cur, hospital_id, patient_id, tag_list)
             log_consent_change(
                 cur,
                 patient_id=patient_id,
@@ -191,6 +357,12 @@ def get_patient_by_id(hospital_id, patient_id, include_deleted=False):
             raise APIError("Patient contact not found.", 404)
 
         cur.execute(
+            "SELECT tag FROM patient_tags WHERE hospital_id = %s AND patient_id = %s ORDER BY tag ASC",
+            (hospital_id, patient_id),
+        )
+        patient["tag_list"] = [r["tag"] for r in cur.fetchall()]
+
+        cur.execute(
             """
             SELECT id, previous_status, new_status, source, reason, changed_by, created_at
             FROM consent_audit_logs
@@ -217,6 +389,19 @@ def update_patient(hospital_id, patient_id, data, admin_id, actor_role="admin"):
         if data.get("phone_number") is not None
         else existing["phone_number"]
     )
+    email = (
+        (validate_email(data["email"]) if (data.get("email") or "").strip() else None)
+        if "email" in data
+        else existing.get("email")
+    )
+    if "date_of_birth" in data or "age" in data:
+        dob_in = data.get("date_of_birth") if "date_of_birth" in data else existing.get("date_of_birth")
+        age_in = data.get("age") if "age" in data else existing.get("age")
+        dob, age = _parse_dob_and_age(dob_in, age_in)
+    else:
+        dob, age = existing.get("date_of_birth"), existing.get("age")
+
+    gender = _clean_gender(data["gender"]) if "gender" in data else existing.get("gender")
     patient_code = (
         (data.get("patient_code") or "").strip() or None
         if "patient_code" in data
@@ -232,7 +417,18 @@ def update_patient(hospital_id, patient_id, data, admin_id, actor_role="admin"):
         if "department" in data
         else existing["department"]
     )
-    tags = (data.get("tags") or "").strip()[:255] or None if "tags" in data else existing["tags"]
+    category = (
+        (data.get("category") or "").strip()[:80] or None
+        if "category" in data
+        else existing.get("category")
+    )
+    if "tags" in data:
+        tag_list = parse_tags_list(data.get("tags"))
+        tags_str = ";".join(tag_list)[:255] or None
+    else:
+        tag_list = existing.get("tag_list") or parse_tags_list(existing.get("tags"))
+        tags_str = existing.get("tags")
+
     notes = (data.get("notes") or "").strip()[:500] or None if "notes" in data else existing["notes"]
 
     new_consent = (
@@ -273,8 +469,13 @@ def update_patient(hospital_id, patient_id, data, admin_id, actor_role="admin"):
                 SET patient_code = %s,
                     full_name = %s,
                     phone_number = %s,
+                    email = %s,
+                    date_of_birth = %s,
+                    age = %s,
+                    gender = %s,
                     preferred_language = %s,
                     department = %s,
+                    category = %s,
                     tags = %s,
                     consent_status = %s,
                     consent_updated_at = IF(%s, CURRENT_TIMESTAMP, consent_updated_at),
@@ -286,9 +487,14 @@ def update_patient(hospital_id, patient_id, data, admin_id, actor_role="admin"):
                     patient_code,
                     full_name,
                     phone_number,
+                    email,
+                    dob,
+                    age,
+                    gender,
                     preferred_language,
                     department,
-                    tags,
+                    category,
+                    tags_str,
                     new_consent,
                     consent_changed,
                     opt_out_reason,
@@ -297,6 +503,8 @@ def update_patient(hospital_id, patient_id, data, admin_id, actor_role="admin"):
                     hospital_id,
                 ),
             )
+            if "tags" in data:
+                _sync_patient_tags(cur, hospital_id, patient_id, tag_list)
             if consent_changed:
                 log_consent_change(
                     cur,
@@ -408,8 +616,57 @@ def restore_patient(hospital_id, patient_id, admin_id=None):
     return get_patient_by_id(hospital_id, patient_id)
 
 
-def import_patients_from_csv(hospital_id, file_bytes, admin_id, duplicate_mode="skip", actor_role="admin"):
-    """Validate and import patient contacts from a UTF-8 CSV upload (defaults consent to pending)."""
+def export_patients_csv(hospital_id, consent_status=None, department=None, tag=None):
+    """Generate formula-safe CSV export of active patients strictly inside hospital_id."""
+    result = list_patients(
+        hospital_id=hospital_id,
+        consent_status=consent_status,
+        department=department,
+        tag=tag,
+        page=1,
+        limit=5000,
+        offset=0,
+    )
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "patient_code",
+        "full_name",
+        "phone_number",
+        "email",
+        "date_of_birth",
+        "age",
+        "gender",
+        "preferred_language",
+        "department",
+        "category",
+        "tags",
+        "consent_status",
+        "notes",
+        "created_at",
+    ])
+    for p in result["patients"]:
+        writer.writerow([
+            sanitize_csv_cell(p.get("patient_code") or ""),
+            sanitize_csv_cell(p.get("full_name") or ""),
+            sanitize_csv_cell(p.get("phone_number") or ""),
+            sanitize_csv_cell(p.get("email") or ""),
+            sanitize_csv_cell(p.get("date_of_birth") or ""),
+            sanitize_csv_cell(p.get("age") if p.get("age") is not None else ""),
+            sanitize_csv_cell(p.get("gender") or ""),
+            sanitize_csv_cell(p.get("preferred_language") or "en"),
+            sanitize_csv_cell(p.get("department") or ""),
+            sanitize_csv_cell(p.get("category") or ""),
+            sanitize_csv_cell(p.get("tags") or ""),
+            sanitize_csv_cell(p.get("consent_status") or "pending"),
+            sanitize_csv_cell(p.get("notes") or ""),
+            sanitize_csv_cell(p.get("created_at") or ""),
+        ])
+    return output.getvalue()
+
+
+def import_patients_from_csv(hospital_id, file_bytes, admin_id, duplicate_mode="skip", actor_role="admin", column_mapping=None):
+    """Validate and import patient contacts with optional CSV column mapping (defaults consent to pending)."""
     if duplicate_mode not in {"skip", "update"}:
         raise APIError("duplicate_mode must be 'skip' or 'update'.", 400)
 
@@ -422,12 +679,18 @@ def import_patients_from_csv(hospital_id, file_bytes, admin_id, duplicate_mode="
     if not reader.fieldnames:
         raise APIError("CSV file is empty or missing a header row.", 400)
 
-    normalized_headers = {h.strip().lower(): h for h in reader.fieldnames if h}
-    if "full_name" not in normalized_headers or "phone_number" not in normalized_headers:
-        raise APIError(
-            "CSV must include 'full_name' and 'phone_number' columns.",
-            400,
-        )
+    cmap = {}
+    if isinstance(column_mapping, dict):
+        cmap = {k.strip().lower(): str(v).strip() for k, v in column_mapping.items() if v}
+
+    def _get(raw_row, target_field):
+        mapped_header = cmap.get(target_field)
+        if mapped_header and mapped_header in raw_row:
+            return (raw_row.get(mapped_header) or "").strip()
+        for k, v in raw_row.items():
+            if k and k.strip().lower() == target_field:
+                return (v or "").strip()
+        return ""
 
     inserted = 0
     updated = 0
@@ -439,10 +702,8 @@ def import_patients_from_csv(hospital_id, file_bytes, admin_id, duplicate_mode="
             if row_num - 1 > MAX_CSV_ROWS:
                 raise APIError(f"CSV exceeds maximum allowed {MAX_CSV_ROWS} rows per upload.", 400)
 
-            row = {k.strip().lower(): (v.strip() if v is not None else "") for k, v in raw_row.items() if k}
-            full_name = row.get("full_name", "")
-            raw_phone = row.get("phone_number", "")
-
+            full_name = _get(raw_row, "full_name")
+            raw_phone = _get(raw_row, "phone_number")
             if not full_name:
                 errors.append({"row": row_num, "phone_number": raw_phone, "reason": "Missing full_name"})
                 continue
@@ -450,8 +711,12 @@ def import_patients_from_csv(hospital_id, file_bytes, admin_id, duplicate_mode="
             try:
                 phone_number = normalize_phone_number(raw_phone)
                 consent_status = validate_consent_status(
-                    row.get("consent_status"), default=DEFAULT_CONSENT_STATUS
+                    _get(raw_row, "consent_status"), default=DEFAULT_CONSENT_STATUS
                 )
+                raw_email = _get(raw_row, "email")
+                email = validate_email(raw_email) if raw_email else None
+                dob, age = _parse_dob_and_age(_get(raw_row, "date_of_birth"), _get(raw_row, "age"))
+                gender = _clean_gender(_get(raw_row, "gender"))
             except APIError as exc:
                 errors.append({"row": row_num, "phone_number": raw_phone, "reason": exc.message})
                 continue
@@ -464,11 +729,13 @@ def import_patients_from_csv(hospital_id, file_bytes, admin_id, duplicate_mode="
                 })
                 continue
 
-            patient_code = row.get("patient_code") or None
-            preferred_language = (row.get("preferred_language") or "en")[:20]
-            department = (row.get("department") or "")[:100] or None
-            tags = (row.get("tags") or "")[:255] or None
-            notes = (row.get("notes") or "")[:500] or None
+            patient_code = _get(raw_row, "patient_code") or None
+            preferred_language = (_get(raw_row, "preferred_language") or "en")[:20]
+            department = _get(raw_row, "department")[:100] or None
+            category = _get(raw_row, "category")[:80] or None
+            tag_list = parse_tags_list(_get(raw_row, "tags"))
+            tags_str = ";".join(tag_list)[:255] or None
+            notes = _get(raw_row, "notes")[:500] or None
 
             cur.execute(
                 "SELECT id, consent_status, deleted_at FROM patients WHERE hospital_id = %s AND phone_number = %s",
@@ -492,8 +759,13 @@ def import_patients_from_csv(hospital_id, file_bytes, admin_id, duplicate_mode="
                     """
                     UPDATE patients
                     SET full_name = %s,
+                        email = COALESCE(%s, email),
+                        date_of_birth = COALESCE(%s, date_of_birth),
+                        age = COALESCE(%s, age),
+                        gender = COALESCE(%s, gender),
                         preferred_language = %s,
                         department = COALESCE(%s, department),
+                        category = COALESCE(%s, category),
                         tags = COALESCE(%s, tags),
                         notes = COALESCE(%s, notes),
                         consent_status = %s,
@@ -502,9 +774,14 @@ def import_patients_from_csv(hospital_id, file_bytes, admin_id, duplicate_mode="
                     """,
                     (
                         full_name,
+                        email,
+                        dob,
+                        age,
+                        gender,
                         preferred_language,
                         department,
-                        tags,
+                        category,
+                        tags_str,
                         notes,
                         consent_status,
                         consent_status,
@@ -512,6 +789,8 @@ def import_patients_from_csv(hospital_id, file_bytes, admin_id, duplicate_mode="
                         hospital_id,
                     ),
                 )
+                if tag_list:
+                    _sync_patient_tags(cur, hospital_id, existing["id"], tag_list)
                 if existing["consent_status"] != consent_status:
                     log_consent_change(
                         cur,
@@ -543,24 +822,30 @@ def import_patients_from_csv(hospital_id, file_bytes, admin_id, duplicate_mode="
                 cur.execute(
                     """
                     INSERT INTO patients
-                        (hospital_id, patient_code, full_name, phone_number, preferred_language,
-                         department, tags, consent_status, notes, created_by)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        (hospital_id, patient_code, full_name, phone_number, email, date_of_birth, age, gender,
+                         preferred_language, department, category, tags, consent_status, notes, created_by)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         hospital_id,
                         patient_code,
                         full_name,
                         phone_number,
+                        email,
+                        dob,
+                        age,
+                        gender,
                         preferred_language,
                         department,
-                        tags,
+                        category,
+                        tags_str,
                         consent_status,
                         notes,
                         admin_id,
                     ),
                 )
                 patient_id = cur.lastrowid
+                _sync_patient_tags(cur, hospital_id, patient_id, tag_list)
                 log_consent_change(
                     cur,
                     patient_id=patient_id,

@@ -3,6 +3,22 @@ from services.errors import APIError
 
 EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 PHONE_CLEAN_REGEX = re.compile(r"[\s\-().]")
+_E164_PHONE_REGEX = re.compile(r"^\+[1-9]\d{7,14}$")
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_csv_cell(value):
+    """Neutralize spreadsheet formula injection in exported CSV cells."""
+    if value is None:
+        return ""
+    text = str(value)
+    if not text:
+        return ""
+    if text[0] in _FORMULA_PREFIXES:
+        if text[0] == "+" and _E164_PHONE_REGEX.match(text):
+            return text
+        return f"'{text}"
+    return text
 
 
 def validate_required_fields(data, required_fields):

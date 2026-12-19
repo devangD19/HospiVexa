@@ -26,7 +26,9 @@ import LogsView from './components/LogsView';
 import PatientsView from './components/PatientsView';
 import PlatformAdminView from './components/PlatformAdminView';
 import SettingsView from './components/SettingsView';
+import SegmentsView from './components/SegmentsView';
 import TemplatesView from './components/TemplatesView';
+import WhatsappConfigView from './components/WhatsappConfigView';
 import { getRoleLabel, isPlatformAdmin, isVerifiedHospitalUser } from './utils/roles';
 
 function buildNavGroups(admin) {
@@ -88,8 +90,9 @@ function buildNavGroups(admin) {
       items: [
         { id: 'dashboard', label: 'Overview', subtitle: 'Hospital communication summary', icon: IconDashboard },
         { id: 'patients', label: 'Patient Contacts', subtitle: 'Directory, consent & CSV imports', icon: IconUsers },
+        { id: 'segments', label: 'Tags & Segments', subtitle: 'Reusable hospital-scoped audiences', icon: IconList },
         { id: 'templates', label: 'Message Templates', subtitle: 'WhatsApp-compatible approved templates', icon: IconFileText },
-        { id: 'campaigns', label: 'Campaigns', subtitle: 'Audience targeting & scheduled dispatch', icon: IconSend },
+        { id: 'campaigns', label: 'Campaigns', subtitle: 'Approval, scheduling & dispatch queue', icon: IconSend },
       ],
     },
     {
@@ -109,7 +112,8 @@ function buildNavGroups(admin) {
       label: 'Hospital & Legal',
       items: [
         { id: 'onboarding_status', label: 'Hospital Profile', subtitle: 'Profile, documents & verification', icon: IconShield },
-        { id: 'settings', label: 'Settings', subtitle: 'Team roles, WhatsApp & security', icon: IconSettings },
+        { id: 'whatsapp_config', label: 'WhatsApp Setup', subtitle: 'Encrypted hospital Cloud API config', icon: IconMessageCircle },
+        { id: 'settings', label: 'Settings', subtitle: 'Team roles & account security', icon: IconSettings },
       ],
     },
   ];
@@ -368,8 +372,10 @@ export default function App() {
           {activeTab === 'platform_verification' && platformUser && <PlatformAdminView />}
           {activeTab === 'dashboard' && verifiedHospital && <DashboardView onNavigate={handleSelectTab} />}
           {activeTab === 'patients' && verifiedHospital && <PatientsView admin={admin} />}
+          {activeTab === 'segments' && verifiedHospital && <SegmentsView admin={admin} />}
           {activeTab === 'templates' && verifiedHospital && <TemplatesView admin={admin} />}
           {activeTab === 'campaigns' && verifiedHospital && <CampaignsView admin={admin} />}
+          {activeTab === 'whatsapp_config' && verifiedHospital && <WhatsappConfigView admin={admin} />}
           {activeTab === 'analytics' && verifiedHospital && <AnalyticsView />}
           {activeTab === 'logs' && verifiedHospital && <LogsView />}
           {activeTab === 'hospibot' && verifiedHospital && <HospiBotPlaceholderView />}

@@ -107,8 +107,12 @@ def process_status_event(status_obj):
     return True
 
 
-def process_inbound_message(message_obj):
-    """Record inbound WhatsApp messages and handle explicit STOP / START consent replies."""
+def process_inbound_message(message_obj, scoped_hospital_id=None):
+    """Record inbound WhatsApp messages and handle explicit STOP / START consent replies.
+
+    When scoped_hospital_id is known (from verified Meta phone_number_id routing),
+    matching and consent updates are strictly confined to that hospital!
+    """
     raw_from = message_obj.get("from", "")
     text_body = ((message_obj.get("text") or {}).get("body") or "").strip()
     wamid = message_obj.get("id")
@@ -122,13 +126,19 @@ def process_inbound_message(message_obj):
     is_opt_out = normalized_text in Config.WEBHOOK_OPT_OUT_KEYWORDS
     is_opt_in = normalized_text in Config.WEBHOOK_OPT_IN_KEYWORDS
     patient_id = None
-    hospital_id = None
+    hospital_id = scoped_hospital_id
 
     with db_cursor(commit=True) as cur:
-        cur.execute(
-            "SELECT id, hospital_id, consent_status FROM patients WHERE phone_number = %s AND deleted_at IS NULL LIMIT 1",
-            (normalized_phone,),
-        )
+        if scoped_hospital_id is not None:
+            cur.execute(
+                "SELECT id, hospital_id, consent_status FROM patients WHERE hospital_id = %s AND phone_number = %s AND deleted_at IS NULL LIMIT 1",
+                (scoped_hospital_id, normalized_phone),
+            )
+        else:
+            cur.execute(
+                "SELECT id, hospital_id, consent_status FROM patients WHERE phone_number = %s AND deleted_at IS NULL LIMIT 1",
+                (normalized_phone,),
+            )
         patient = cur.fetchone()
         if patient:
             patient_id = patient["id"]
@@ -194,7 +204,7 @@ def process_inbound_message(message_obj):
     return {"patient_id": patient_id, "event_type": event_type}
 
 
-def process_whatsapp_webhook_payload(payload):
+def process_whatsapp_webhook_payload(payload, scoped_hospital_id=None):
     """Parse Meta WhatsApp Cloud API webhook notification envelope."""
     statuses_processed = 0
     messages_processed = 0
@@ -206,7 +216,7 @@ def process_whatsapp_webhook_payload(payload):
                 if process_status_event(status_obj):
                     statuses_processed += 1
             for message_obj in value.get("messages", []):
-                process_inbound_message(message_obj)
+                process_inbound_message(message_obj, scoped_hospital_id=scoped_hospital_id)
                 messages_processed += 1
 
     return {

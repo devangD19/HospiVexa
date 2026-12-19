@@ -105,6 +105,7 @@ class HospitalCampaignAPITestCase(unittest.TestCase):
         with db_cursor(commit=True) as cur:
             cur.execute("SET FOREIGN_KEY_CHECKS = 0")
             for table in (
+                "dispatch_jobs",
                 "admin_audit_logs",
                 "revoked_tokens",
                 "email_verification_tokens",
@@ -113,10 +114,13 @@ class HospitalCampaignAPITestCase(unittest.TestCase):
                 "hospital_verifications",
                 "hospital_documents",
                 "hospital_profiles",
+                "hospital_whatsapp_configs",
                 "consent_audit_logs",
                 "message_logs",
                 "campaign_recipients",
                 "campaigns",
+                "patient_segments",
+                "patient_tags",
                 "whatsapp_templates",
                 "patients",
                 "admins",
@@ -450,6 +454,14 @@ class HospitalCampaignAPITestCase(unittest.TestCase):
         cid = camp["id"]
         self.assertEqual(camp["total_recipients"], 1)
         self.assertEqual(camp["skipped_opt_out_count"], 1)
+        self.assertEqual(camp["status"], "draft")
+
+        # Sending unapproved draft must fail (400)
+        self.assertEqual(self.client.post(f"/api/campaigns/{cid}/send", headers=self.headers).status_code, 400)
+        # Explicitly approve before sending
+        app_res = self.client.post(f"/api/campaigns/{cid}/approve", headers=self.headers)
+        self.assertEqual(app_res.status_code, 200)
+        self.assertEqual(app_res.get_json()["campaign"]["status"], "scheduled")
 
         send_calls = []
 
@@ -472,7 +484,7 @@ class HospitalCampaignAPITestCase(unittest.TestCase):
             c = self.app.test_client()
             dispatch_statuses.append(c.post(f"/api/campaigns/{cid}/send", headers=self.headers).status_code)
 
-        with patch("services.campaign_service.send_template_message", side_effect=_slow_mock_send):
+        with patch("services.dispatch_queue_service.send_template_message", side_effect=_slow_mock_send):
             t1 = threading.Thread(target=_send_thread)
             t2 = threading.Thread(target=_send_thread)
             t1.start()

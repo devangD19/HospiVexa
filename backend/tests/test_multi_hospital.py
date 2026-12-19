@@ -71,6 +71,7 @@ class MultiHospitalTestCase(unittest.TestCase):
         with db_cursor(commit=True) as cur:
             cur.execute("SET FOREIGN_KEY_CHECKS = 0")
             for table in (
+                "dispatch_jobs",
                 "admin_audit_logs",
                 "revoked_tokens",
                 "email_verification_tokens",
@@ -79,10 +80,13 @@ class MultiHospitalTestCase(unittest.TestCase):
                 "hospital_verifications",
                 "hospital_documents",
                 "hospital_profiles",
+                "hospital_whatsapp_configs",
                 "consent_audit_logs",
                 "message_logs",
                 "campaign_recipients",
                 "campaigns",
+                "patient_segments",
+                "patient_tags",
                 "whatsapp_templates",
                 "patients",
                 "admins",
