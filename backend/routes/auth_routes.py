@@ -1,4 +1,4 @@
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 from mysql.connector import IntegrityError
 
 from config.settings import Config
@@ -17,7 +17,14 @@ from services.auth_service import (
     serialize_admin,
     verify_password,
 )
-from services.email_service import is_email_configured, send_email
+from services.email_service import (
+    clear_local_email_previews,
+    delete_local_email_preview,
+    is_email_configured,
+    is_local_email_preview_enabled,
+    list_local_email_previews,
+    send_email,
+)
 from services.errors import APIError
 from services.hospital_service import validate_password_strength
 from services.rate_limiter import get_client_ip, rate_limit
@@ -39,17 +46,31 @@ def _login_rate_key():
     return f"{get_client_ip()}:{email}"
 
 
+def _app_base_url():
+    return str(current_app.config.get("APP_BASE_URL", Config.APP_BASE_URL)).rstrip("/")
+
+
+def _require_local_email_preview():
+    """Strictly disable dev email preview in production and for non-loopback callers."""
+    if Config.is_production(current_app.config) or not is_local_email_preview_enabled():
+        raise APIError("Not found.", 404)
+    if request.remote_addr not in {"127.0.0.1", "::1"}:
+        raise APIError("Local email preview is restricted to localhost requests only.", 403)
+
+
 @auth_bp.route("/status", methods=["GET"])
 def auth_status():
     """Report initialization status and honest auth/email/isolation flags."""
     email_ready = is_email_configured()
+    preview_ready = is_local_email_preview_enabled()
     with db_cursor() as cur:
         cur.execute("SELECT COUNT(*) AS admin_count FROM admins")
         row = cur.fetchone()
     return jsonify({
         "initialized": row["admin_count"] > 0,
-        "password_reset_available": email_ready,
+        "password_reset_available": email_ready or preview_ready,
         "email_configured": email_ready,
+        "local_email_preview_enabled": preview_ready,
         "multi_hospital_isolation": True,
         "roles": [
             {"value": code, "label": label}
@@ -81,7 +102,7 @@ def resend_verification():
         return jsonify({"message": "Email is already verified.", "email_sent": False}), 200
 
     raw_token, _ = create_email_verification_token(user["id"])
-    verify_url = f"{Config.APP_BASE_URL}/verify-email?token={raw_token}"
+    verify_url = f"{_app_base_url()}/verify-email?token={raw_token}"
     result = send_email(
         to_email=user["email"],
         subject="Verify your Hospivexa account email",
@@ -89,14 +110,30 @@ def resend_verification():
             f"Hello {user['full_name']},\n\n"
             f"Please verify your email address using this single-use link:\n{verify_url}\n"
         ),
+        category="email_verification",
     )
-    if not result.get("sent"):
-        raise APIError(
-            "SMTP email delivery is not configured on this server. No verification email has been sent.",
-            503,
-            {"reason": result.get("reason", "smtp_not_configured")},
-        )
-    return jsonify({"message": "Verification email sent.", "email_sent": True}), 200
+    if result.get("sent"):
+        return jsonify({
+            "message": "Verification email sent.",
+            "email_sent": True,
+            "email_captured_locally": False,
+            "mode": "smtp",
+        }), 200
+    if result.get("captured_locally"):
+        return jsonify({
+            "message": (
+                "LOCAL EMAIL PREVIEW: SMTP is not configured, so no real email was sent. "
+                "Open the Local Email Preview mailbox to inspect your verification link."
+            ),
+            "email_sent": False,
+            "email_captured_locally": True,
+            "mode": "local_email_preview",
+        }), 200
+    raise APIError(
+        "SMTP email delivery is not configured on this server. No verification email has been sent.",
+        503,
+        {"reason": result.get("reason", "smtp_not_configured")},
+    )
 
 
 @auth_bp.route("/forgot-password", methods=["POST"])
@@ -114,7 +151,10 @@ def forgot_password():
     validate_required_fields(data, ["email"])
     email = validate_email(data["email"])
 
-    if not is_email_configured():
+    email_ready = is_email_configured()
+    preview_ready = is_local_email_preview_enabled()
+
+    if not email_ready and not preview_ready:
         log_admin_action(None, "auth.password_reset_unavailable", resource_type="auth")
         raise APIError(
             "Automated password recovery is not enabled because email delivery (SMTP) "
@@ -130,7 +170,7 @@ def forgot_password():
 
     if user and user["is_active"]:
         raw_token, _ = create_password_reset_token(user["id"])
-        reset_url = f"{Config.APP_BASE_URL}/reset-password?token={raw_token}"
+        reset_url = f"{_app_base_url()}/reset-password?token={raw_token}"
         send_email(
             to_email=user["email"],
             subject="Hospivexa password reset request",
@@ -140,12 +180,56 @@ def forgot_password():
                 f"to reset your password:\n{reset_url}\n\n"
                 "If you did not request this, you can safely ignore this email."
             ),
+            category="password_reset",
         )
 
-    # Generic response prevents user enumeration
+    if email_ready:
+        # Generic response prevents user enumeration
+        return jsonify({
+            "message": "If an active account matches that email, a password reset link has been sent.",
+            "email_sent": True,
+            "email_captured_locally": False,
+            "mode": "smtp",
+        }), 200
+
+    # Generic response in local preview mode too (no user enumeration, no raw token exposed!)
     return jsonify({
-        "message": "If an active account matches that email, a password reset link has been sent."
+        "message": (
+            "LOCAL EMAIL PREVIEW: SMTP is not configured, so no real email was sent. "
+            "If an active account matches that email, a password reset message was captured "
+            "in the Local Email Preview mailbox."
+        ),
+        "email_sent": False,
+        "email_captured_locally": True,
+        "mode": "local_email_preview",
     }), 200
+
+
+@auth_bp.route("/dev/email-previews", methods=["GET"])
+def get_dev_email_previews():
+    """Dev/demo-only, localhost-only mailbox listing captured verification & reset previews."""
+    _require_local_email_preview()
+    return jsonify({
+        "mode": "local_email_preview",
+        "notice": "LOCAL EMAIL PREVIEW — Messages shown here were NOT delivered over SMTP.",
+        "previews": list_local_email_previews(limit=50),
+    }), 200
+
+
+@auth_bp.route("/dev/email-previews/<preview_id>", methods=["DELETE"])
+def remove_dev_email_preview(preview_id):
+    _require_local_email_preview()
+    deleted = delete_local_email_preview(preview_id)
+    if not deleted:
+        raise APIError("Preview message not found.", 404)
+    return jsonify({"message": "Preview deleted."}), 200
+
+
+@auth_bp.route("/dev/email-previews", methods=["DELETE"])
+def purge_dev_email_previews():
+    _require_local_email_preview()
+    removed = clear_local_email_previews()
+    return jsonify({"message": f"Cleared {removed} preview message(s).", "removed": removed}), 200
 
 
 @auth_bp.route("/reset-password", methods=["POST"])

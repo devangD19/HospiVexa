@@ -4,7 +4,14 @@ import ForgotPasswordView from './ForgotPasswordView';
 import HospitalRegisterView from './HospitalRegisterView';
 import { BrandLogo, IconAlert, IconFileText, IconSend, IconShield } from './Icons';
 
-export default function LoginView({ initialized, onAuthenticated, onOpenLegal, sessionNotice = '' }) {
+export default function LoginView({
+  initialized,
+  onAuthenticated,
+  onOpenLegal,
+  localEmailPreviewEnabled = false,
+  onOpenEmailPreview,
+  sessionNotice = '',
+}) {
   const [mode, setMode] = useState(initialized ? 'login' : 'register');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -94,6 +101,11 @@ export default function LoginView({ initialized, onAuthenticated, onOpenLegal, s
           <button type="button" onClick={() => onOpenLegal('hospital_responsibility_policy')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-muted)', textDecoration: 'underline', cursor: 'pointer', fontSize: 12 }}>
             Hospital Responsibility Policy
           </button>
+          {localEmailPreviewEnabled && onOpenEmailPreview && (
+            <button type="button" onClick={onOpenEmailPreview} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--sage)', textDecoration: 'underline', cursor: 'pointer', fontSize: 12, fontWeight: 500 }}>
+              Local Email Preview
+            </button>
+          )}
         </div>
       </aside>
 
@@ -102,6 +114,8 @@ export default function LoginView({ initialized, onAuthenticated, onOpenLegal, s
           {mode === 'forgot' ? (
             <ForgotPasswordView
               initialEmail={email}
+              localEmailPreviewEnabled={localEmailPreviewEnabled}
+              onOpenEmailPreview={onOpenEmailPreview}
               onBack={() => {
                 setError('');
                 setMode('login');

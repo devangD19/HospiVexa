@@ -57,6 +57,7 @@ def api_info():
         "demo_mode": Config.is_demo(cfg),
         "simulated_whatsapp": Config.is_simulated_whatsapp(cfg),
         "email_configured": Config.is_email_configured(cfg),
+        "local_email_preview_enabled": Config.is_local_email_preview_enabled(cfg),
         "whatsapp_api_version": Config.WHATSAPP_API_VERSION,
         "whatsapp_configured": Config.is_whatsapp_configured(),
         "webhook_signature_configured": bool(Config.WHATSAPP_APP_SECRET),

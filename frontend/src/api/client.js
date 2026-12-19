@@ -79,6 +79,11 @@ export const api = {
     request('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
   resetPassword: (payload) =>
     request('/api/auth/reset-password', { method: 'POST', body: JSON.stringify(payload) }),
+  getDevEmailPreviews: () => request('/api/auth/dev/email-previews'),
+  deleteDevEmailPreview: (id) =>
+    request(`/api/auth/dev/email-previews/${id}`, { method: 'DELETE' }),
+  clearDevEmailPreviews: () =>
+    request('/api/auth/dev/email-previews', { method: 'DELETE' }),
   logout: () => request('/api/auth/logout', { method: 'POST' }),
   getMe: () => request('/api/auth/me'),
   changePassword: (payload) =>

@@ -19,7 +19,13 @@ const DOC_TYPES = [
   { value: 'supporting_document', label: 'Other Supporting Document' },
 ];
 
-export default function HospitalOnboardingView({ admin, initialSection = 'status', emailNotice = '' }) {
+export default function HospitalOnboardingView({
+  admin,
+  initialSection = 'status',
+  emailNotice = '',
+  localEmailPreviewEnabled = false,
+  onOpenEmailPreview,
+}) {
   const [section, setSection] = useState(initialSection);
   const [hospital, setHospital] = useState(null);
   const [form, setForm] = useState({});
@@ -183,6 +189,18 @@ export default function HospitalOnboardingView({ admin, initialSection = 'status
             >
               Resend verification email
             </button>
+            {localEmailPreviewEnabled && onOpenEmailPreview && (
+              <>
+                {' · '}
+                <button
+                  type="button"
+                  onClick={onOpenEmailPreview}
+                  style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', fontWeight: 600, textDecoration: 'underline', cursor: 'pointer' }}
+                >
+                  Open Local Email Preview
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}

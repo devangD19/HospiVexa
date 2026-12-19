@@ -212,8 +212,9 @@ class HospitalCampaignAPITestCase(unittest.TestCase):
     def test_rbac_permissions_and_admin_management(self):
         status_data = self.client.get("/api/auth/status").get_json()
         self.assertTrue(status_data["initialized"])
-        self.assertFalse(status_data["password_reset_available"])
         self.assertFalse(status_data["email_configured"])
+        self.assertTrue(status_data["local_email_preview_enabled"])
+        self.assertTrue(status_data["password_reset_available"])
         self.assertTrue(status_data["multi_hospital_isolation"])
         self.assertEqual(
             {r["value"] for r in status_data["roles"]},
@@ -306,11 +307,21 @@ class HospitalCampaignAPITestCase(unittest.TestCase):
         self.assertEqual(self.client.post("/api/auth/forgot-password", json={}).status_code, 400)
         self.assertEqual(self.client.post("/api/auth/forgot-password", json={"email": "bad"}).status_code, 400)
 
-        r_exists = self.client.post("/api/auth/forgot-password", json={"email": "suite_admin@hospital.local"})
-        r_missing = self.client.post("/api/auth/forgot-password", json={"email": "nobody@hospital.local"})
-        self.assertEqual(r_exists.status_code, 503)
-        self.assertEqual(r_missing.status_code, 503)
-        self.assertEqual(r_exists.get_json(), r_missing.get_json())
+        # When neither SMTP nor local email preview is enabled (e.g. production without SMTP),
+        # server must return 503 honestly and identically for existing/missing emails.
+        prev = self.app.config.get("LOCAL_EMAIL_PREVIEW")
+        self.app.config["LOCAL_EMAIL_PREVIEW"] = False
+        try:
+            r_exists = self.client.post("/api/auth/forgot-password", json={"email": "suite_admin@hospital.local"})
+            r_missing = self.client.post("/api/auth/forgot-password", json={"email": "nobody@hospital.local"})
+            self.assertEqual(r_exists.status_code, 503)
+            self.assertEqual(r_missing.status_code, 503)
+            self.assertEqual(r_exists.get_json(), r_missing.get_json())
+        finally:
+            if prev is None:
+                self.app.config.pop("LOCAL_EMAIL_PREVIEW", None)
+            else:
+                self.app.config["LOCAL_EMAIL_PREVIEW"] = prev
 
     def test_password_change_revokes_all_sessions(self):
         login_a = self.client.post("/api/auth/login", json={"email": "suite_admin@hospital.local", "password": "Strong@Password1!"})

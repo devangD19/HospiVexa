@@ -21,6 +21,7 @@ import {
   IconUsers,
 } from './components/Icons';
 import LegalPageView from './components/LegalPageView';
+import LocalEmailPreviewModal from './components/LocalEmailPreviewModal';
 import LoginView from './components/LoginView';
 import LogsView from './components/LogsView';
 import PatientsView from './components/PatientsView';
@@ -145,7 +146,13 @@ export default function App() {
   const [sessionNotice, setSessionNotice] = useState('');
   const [onboardingNotice, setOnboardingNotice] = useState('');
   const [publicLegalDoc, setPublicLegalDoc] = useState('');
-  const [platformInfo, setPlatformInfo] = useState({ demo_mode: false, simulated_whatsapp: false, environment: 'development' });
+  const [platformInfo, setPlatformInfo] = useState({
+    demo_mode: false,
+    simulated_whatsapp: false,
+    local_email_preview_enabled: false,
+    environment: 'development',
+  });
+  const [emailPreviewOpen, setEmailPreviewOpen] = useState(false);
   const [tokenRoute, setTokenRoute] = useState(() => {
     const path = window.location.pathname;
     const params = new URLSearchParams(window.location.search);
@@ -174,6 +181,7 @@ export default function App() {
           setPlatformInfo({
             demo_mode: Boolean(info.demo_mode),
             simulated_whatsapp: Boolean(info.simulated_whatsapp),
+            local_email_preview_enabled: Boolean(info.local_email_preview_enabled),
             environment: info.environment || 'development',
           });
         }
@@ -290,9 +298,14 @@ export default function App() {
             initialized={initialized}
             onAuthenticated={handleAuthenticated}
             onOpenLegal={(docType) => setPublicLegalDoc(docType)}
+            localEmailPreviewEnabled={platformInfo.local_email_preview_enabled}
+            onOpenEmailPreview={() => setEmailPreviewOpen(true)}
             sessionNotice={sessionNotice}
           />
         </div>
+        {emailPreviewOpen && platformInfo.local_email_preview_enabled && (
+          <LocalEmailPreviewModal onClose={() => setEmailPreviewOpen(false)} />
+        )}
       </>
     );
   }
@@ -390,6 +403,16 @@ export default function App() {
           </div>
 
           <div className="topbar-right">
+            {platformInfo.local_email_preview_enabled && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setEmailPreviewOpen(true)}
+                title="LOCAL EMAIL PREVIEW (dev/demo only — disabled in production)"
+              >
+                Local Emails
+              </button>
+            )}
             {(platformInfo.demo_mode || platformInfo.simulated_whatsapp) && (
               <span
                 className="badge badge-ochre"
@@ -459,6 +482,8 @@ export default function App() {
             <HospitalOnboardingView
               admin={admin}
               emailNotice={onboardingNotice}
+              localEmailPreviewEnabled={platformInfo.local_email_preview_enabled}
+              onOpenEmailPreview={() => setEmailPreviewOpen(true)}
               initialSection={
                 activeTab === 'onboarding_profile'
                   ? 'profile'
@@ -497,6 +522,9 @@ export default function App() {
           </footer>
         </main>
       </div>
+      {emailPreviewOpen && platformInfo.local_email_preview_enabled && (
+        <LocalEmailPreviewModal onClose={() => setEmailPreviewOpen(false)} />
+      )}
     </div>
   );
 }

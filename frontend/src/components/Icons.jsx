@@ -185,3 +185,12 @@ export function IconBook({ size = 16 }) {
     </svg>
   );
 }
+
+export function IconMail({ size = 16 }) {
+  return (
+    <svg {...iconProps(size)}>
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <polyline points="22 6 12 13 2 6" />
+    </svg>
+  );
+}

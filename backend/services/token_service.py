@@ -15,14 +15,14 @@ def _utc_now_naive():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def create_email_verification_token(user_id, ttl_hours=None):
+def create_email_verification_token(user_id, ttl_hours=None, cursor=None):
     """Invalidate older unused tokens and store a new hashed email verification token."""
     hours = int(Config.EMAIL_VERIFICATION_TTL_HOURS if ttl_hours is None else ttl_hours)
     raw_token = secrets.token_urlsafe(32)
     token_hash = _hash_token(raw_token)
     expires_at = _utc_now_naive() + timedelta(hours=hours)
 
-    with db_cursor(commit=True) as cur:
+    def _run(cur):
         cur.execute(
             "UPDATE email_verification_tokens SET used_at = UTC_TIMESTAMP() WHERE user_id = %s AND used_at IS NULL",
             (user_id,),
@@ -34,6 +34,12 @@ def create_email_verification_token(user_id, ttl_hours=None):
             """,
             (user_id, token_hash, expires_at),
         )
+
+    if cursor is not None:
+        _run(cursor)
+    else:
+        with db_cursor(commit=True) as cur:
+            _run(cur)
     return raw_token, expires_at
 
 

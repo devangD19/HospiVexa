@@ -6,7 +6,14 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 _EXPLICIT_ENV_FILE = os.getenv("ENV_FILE", "").strip()
-ENV_PATH = Path(_EXPLICIT_ENV_FILE).expanduser().resolve() if _EXPLICIT_ENV_FILE else (BASE_DIR / ".env")
+if _EXPLICIT_ENV_FILE:
+    _candidate = Path(_EXPLICIT_ENV_FILE).expanduser()
+    if _candidate.is_absolute() or _candidate.exists():
+        ENV_PATH = _candidate.resolve()
+    else:
+        ENV_PATH = (BASE_DIR / _candidate).resolve()
+else:
+    ENV_PATH = BASE_DIR / ".env"
 load_dotenv(dotenv_path=ENV_PATH, override=False)
 
 logger = logging.getLogger(__name__)
@@ -22,6 +29,8 @@ _WEAK_SECRET_VALUES = {
     "secret",
     "replace_with_a_long_random_secret_key",
     "replace_with_a_different_long_random_jwt_secret",
+    "replace_with_demo_random_secret_key_min_32_chars",
+    "replace_with_different_demo_jwt_secret_min_32_chars",
     "dev-only-hospital-whatsapp-campaign-secret-key-2026",
 }
 
@@ -137,6 +146,16 @@ class Config:
     APP_BASE_URL = os.getenv("APP_BASE_URL", "http://localhost:5173").rstrip("/")
     EMAIL_VERIFICATION_TTL_HOURS = int(os.getenv("EMAIL_VERIFICATION_TTL_HOURS", "24"))
     PASSWORD_RESET_TTL_MINUTES = int(os.getenv("PASSWORD_RESET_TTL_MINUTES", "30"))
+    LOCAL_EMAIL_PREVIEW = (
+        os.getenv(
+            "LOCAL_EMAIL_PREVIEW",
+            "false" if APP_ENV == "production" else "true",
+        ).strip().lower()
+        == "true"
+    )
+    LOCAL_MAILBOX_DIR = Path(
+        os.getenv("LOCAL_MAILBOX_DIR", str(PRIVATE_STORAGE_DIR / "local_mailbox"))
+    ).resolve()
 
     @classmethod
     def is_email_configured(cls, app_config=None):
@@ -144,6 +163,18 @@ class Config:
         host = str(cfg.get("SMTP_HOST", cls.SMTP_HOST) or "").strip()
         sender = str(cfg.get("SMTP_FROM_EMAIL", cls.SMTP_FROM_EMAIL) or "").strip()
         return bool(host and sender)
+
+    @classmethod
+    def is_local_email_preview_enabled(cls, app_config=None):
+        """Local email preview is strictly disabled in production and when SMTP is configured."""
+        if cls.is_production(app_config):
+            return False
+        if cls.is_email_configured(app_config):
+            return False
+        cfg = app_config or {}
+        if "LOCAL_EMAIL_PREVIEW" in cfg:
+            return bool(cfg["LOCAL_EMAIL_PREVIEW"])
+        return bool(cls.LOCAL_EMAIL_PREVIEW)
 
     @classmethod
     def get_app_env(cls, app_config=None):
@@ -216,6 +247,8 @@ class Config:
                 errors.append("FLASK_DEBUG must be false in production.")
             if simulated_wa:
                 errors.append("SIMULATED_WHATSAPP_DISPATCH must be false in production.")
+            if bool(cfg.get("LOCAL_EMAIL_PREVIEW", cls.LOCAL_EMAIL_PREVIEW)):
+                errors.append("LOCAL_EMAIL_PREVIEW must be false in production.")
             if db_name == "hospital_campaign_demo" or db_name.endswith("_demo") or db_name.endswith("_test"):
                 errors.append(
                     f"Production safety guard rejected non-production DB_NAME='{db_name}'."

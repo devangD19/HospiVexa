@@ -1,6 +1,7 @@
 """Multi-hospital onboarding, profile wizard, private document storage, and verification workflow."""
 
 import hashlib
+import logging
 import os
 from pathlib import Path
 import re
@@ -10,7 +11,7 @@ from mysql.connector import IntegrityError
 
 from config.settings import Config
 from database.db import db_cursor
-from services.auth_service import create_access_token, hash_password, serialize_admin
+from services.auth_service import create_access_token, hash_password, load_admin_with_hospital, serialize_admin
 from services.email_service import send_email
 from services.errors import APIError
 from services.legal_service import get_active_legal_document, record_legal_acceptance
@@ -44,6 +45,7 @@ _EXT_TO_MIME = {
 
 _DATE_REGEX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SAFE_NAME_REGEX = re.compile(r"[^A-Za-z0-9._-]+")
+logger = logging.getLogger(__name__)
 
 
 def _storage_root():
@@ -97,18 +99,20 @@ def _clean_date(value, field_name):
 
 
 def register_hospital(data, ip_address=None):
-    """Register a new hospital + Hospital Admin account (starts unverified & pending)."""
-    official_name = (data.get("hospital_name") or "").strip()[:200]
-    representative_name = (data.get("full_name") or "").strip()[:120]
+    """Register a new hospital + Hospital Admin account atomically (starts unverified & pending)."""
+    official_name = str(data.get("hospital_name") or "").strip()[:200]
+    representative_name = str(data.get("full_name") or "").strip()[:120]
     if not official_name:
         raise APIError("Hospital official name is required.", 400)
     if not representative_name:
         raise APIError("Representative full name is required.", 400)
 
     email = validate_email(data.get("email"))
-    mobile_number = normalize_phone_number(data.get("mobile_number"))
-    password = data.get("password") or ""
-    confirm_password = data.get("confirm_password") or ""
+    if len(email) > 190:
+        raise APIError("Email address must not exceed 190 characters.", 400)
+    mobile_number = normalize_phone_number(str(data.get("mobile_number") or ""))
+    password = data.get("password") if isinstance(data.get("password"), str) else ""
+    confirm_password = data.get("confirm_password") if isinstance(data.get("confirm_password"), str) else ""
     if password != confirm_password:
         raise APIError("Password and confirm password do not match.", 400)
     validate_password_strength(password)
@@ -168,11 +172,17 @@ def register_hospital(data, ip_address=None):
 
             record_legal_acceptance(cur, user_id, hospital_id, "terms_of_service", terms_doc["version"], ip_address)
             record_legal_acceptance(cur, user_id, hospital_id, "privacy_policy", privacy_doc["version"], ip_address)
+            raw_token, _ = create_email_verification_token(user_id, cursor=cur)
     except IntegrityError as exc:
+        logger.warning("Hospital registration IntegrityError (errno=%s): %s", exc.errno, exc.msg)
         raise APIError("A hospital or account with this email already exists.", 409) from exc
 
-    raw_token, _ = create_email_verification_token(user_id)
-    verify_url = f"{Config.APP_BASE_URL}/verify-email?token={raw_token}"
+    app_base_url = (
+        str(current_app.config.get("APP_BASE_URL", Config.APP_BASE_URL)).rstrip("/")
+        if has_app_context()
+        else Config.APP_BASE_URL
+    )
+    verify_url = f"{app_base_url}/verify-email?token={raw_token}"
     email_result = send_email(
         to_email=email,
         subject="Verify your Hospivexa hospital account email",
@@ -183,28 +193,35 @@ def register_hospital(data, ip_address=None):
             "Note: Email verification confirms your email only. Workspace activation still requires "
             "hospital profile submission, document upload, and Platform Admin review."
         ),
+        category="email_verification",
     )
 
-    with db_cursor() as cur:
-        cur.execute(
-            "SELECT id, hospital_id, full_name, email, role, is_active, email_verified, token_version, created_at FROM admins WHERE id = %s",
-            (user_id,),
-        )
-        user = cur.fetchone()
-
+    user = load_admin_with_hospital(user_id)
     hospital = get_hospital_detail(hospital_id)
     token = create_access_token(user)
+    captured = bool(email_result.get("captured_locally"))
+    if email_result.get("sent"):
+        email_notice = "Verification email sent. Please check your inbox."
+    elif captured:
+        email_notice = (
+            "LOCAL EMAIL PREVIEW: SMTP is not configured, so no real email was sent. "
+            "Open the Local Email Preview mailbox to inspect your verification link."
+        )
+    else:
+        email_notice = (
+            "SMTP email delivery is not configured on this server. "
+            "No verification email has been sent; configure SMTP to enable email verification links."
+        )
+
     return {
         "access_token": token,
         "admin": serialize_admin(user),
         "hospital": hospital,
         "email_verification_required": True,
         "email_sent": bool(email_result.get("sent")),
-        "email_notice": (
-            "Verification email sent. Please check your inbox."
-            if email_result.get("sent")
-            else "SMTP email delivery is not configured on this server. No verification email has been sent; configure SMTP to enable email verification links."
-        ),
+        "email_captured_locally": captured,
+        "email_mode": email_result.get("mode", "unavailable"),
+        "email_notice": email_notice,
     }
 
 

@@ -98,7 +98,7 @@ class MultiHospitalTestCase(unittest.TestCase):
     def _register_and_verify_hospital(self, name, email, phone):
         captured_emails = []
 
-        def _fake_send(to_email, subject, body_text):
+        def _fake_send(to_email, subject, body_text, **_kwargs):
             captured_emails.append({"to": to_email, "subject": subject, "body": body_text})
             return {"sent": True}
 
@@ -383,7 +383,7 @@ class MultiHospitalTestCase(unittest.TestCase):
         _, headers_b = self._register_and_verify_hospital("Reset Hosp", "reset@hosp.local", "9830000003")
         captured = []
 
-        def _fake_send(to_email, subject, body_text):
+        def _fake_send(to_email, subject, body_text, **_kwargs):
             captured.append(body_text)
             return {"sent": True}
 
