@@ -1,0 +1,69 @@
+import logging
+import os
+import threading
+import time
+
+from database.db import db_cursor
+from services.campaign_service import dispatch_campaign
+
+logger = logging.getLogger(__name__)
+_scheduler_started = False
+_scheduler_lock = threading.Lock()
+
+
+def run_due_scheduled_campaigns():
+    """Find all scheduled campaigns whose scheduled_at <= NOW() and dispatch them."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT id
+            FROM campaigns
+            WHERE status = 'scheduled'
+              AND scheduled_at IS NOT NULL
+              AND scheduled_at <= NOW()
+            ORDER BY scheduled_at ASC
+            """
+        )
+        due_rows = cur.fetchall()
+
+    processed_ids = []
+    for row in due_rows:
+        campaign_id = row["id"]
+        try:
+            dispatch_campaign(campaign_id)
+            processed_ids.append(campaign_id)
+        except Exception as exc:
+            logger.exception("Failed to dispatch scheduled campaign %s: %s", campaign_id, exc)
+
+    return {
+        "processed_count": len(processed_ids),
+        "campaign_ids": processed_ids,
+    }
+
+
+def start_background_scheduler(app, interval_seconds=30):
+    """Start a single daemon thread that checks for due scheduled campaigns."""
+    global _scheduler_started
+
+    if app.config.get("TESTING"):
+        return
+
+    # Avoid starting twice when Flask debug reloader spawns parent + child processes
+    if app.debug and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
+        return
+
+    with _scheduler_lock:
+        if _scheduler_started:
+            return
+        _scheduler_started = True
+
+    def _loop():
+        while True:
+            try:
+                run_due_scheduled_campaigns()
+            except Exception as exc:
+                logger.warning("Scheduler loop error: %s", exc)
+            time.sleep(interval_seconds)
+
+    thread = threading.Thread(target=_loop, name="campaign-scheduler", daemon=True)
+    thread.start()
