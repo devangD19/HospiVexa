@@ -400,7 +400,7 @@ export default function CampaignsView({ admin }) {
             <div>
               <h3 className="card-title">Preview &amp; Recipients: {selectedCampaign.name}</h3>
               <p className="card-desc">
-                Status: {selectedCampaign.status} · Eligible: {selectedCampaign.total_recipients} · Skipped: {selectedCampaign.skipped_opt_out_count ?? 0}
+                Status: {selectedCampaign.status} · Eligible (Subscribed): {selectedCampaign.total_recipients} · Excluded (Unsubscribed): {selectedCampaign.skipped_opt_out_count ?? 0}
               </p>
             </div>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setSelectedCampaign(null); setPreviewData(null); }}>Close</button>

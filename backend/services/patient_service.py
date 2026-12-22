@@ -9,6 +9,10 @@ from services.validation import normalize_phone_number, sanitize_csv_cell, valid
 
 ALLOWED_CONSENT_STATUSES = {"opted_in", "opted_out", "pending"}
 DEFAULT_CONSENT_STATUS = "pending"
+_SUBSCRIPTION_ALIASES = {
+    "subscribed": "opted_in",
+    "unsubscribed": "opted_out",
+}
 ALLOWED_GENDERS = {"female", "male", "other", "prefer_not_to_say"}
 MAX_CSV_ROWS = 5000
 
@@ -23,13 +27,25 @@ _SORT_COLUMNS = {
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
+def _attach_whatsapp_status(row):
+    """Attach simple 2-state WhatsApp communication preference alongside DB consent_status."""
+    if not isinstance(row, dict):
+        return row
+    subscribed = row.get("consent_status") == "opted_in"
+    row["is_subscribed"] = subscribed
+    row["whatsapp_status"] = "subscribed" if subscribed else "unsubscribed"
+    return row
+
+
 def validate_consent_status(status_value, default=DEFAULT_CONSENT_STATUS):
-    """Validate consent status against allowed values (defaults to 'pending' for safety)."""
+    """Validate WhatsApp subscription / consent status (accepts subscribed/unsubscribed aliases)."""
     raw = "" if status_value is None else str(status_value).strip().lower()
+    raw = _SUBSCRIPTION_ALIASES.get(raw, raw)
     status = raw or default
     if status not in ALLOWED_CONSENT_STATUSES:
         raise APIError(
-            f"Invalid consent_status '{status}'. Must be one of: {', '.join(sorted(ALLOWED_CONSENT_STATUSES))}.",
+            "Invalid whatsapp_status/consent_status "
+            f"'{status}'. Must be one of: subscribed, unsubscribed, opted_in, opted_out, pending.",
             400,
         )
     return status
@@ -171,9 +187,15 @@ def list_patients(
         params.append(category.strip())
 
     if consent_status:
-        status = validate_consent_status(consent_status)
-        where_clauses.append("consent_status = %s")
-        params.append(status)
+        raw_filter = str(consent_status).strip().lower()
+        if raw_filter == "unsubscribed":
+            where_clauses.append("consent_status IN ('pending', 'opted_out')")
+        elif raw_filter == "subscribed":
+            where_clauses.append("consent_status = 'opted_in'")
+        else:
+            status = validate_consent_status(consent_status)
+            where_clauses.append("consent_status = %s")
+            params.append(status)
 
     if gender:
         where_clauses.append("gender = %s")
@@ -220,7 +242,7 @@ def list_patients(
             """,
             tuple(params + [limit, offset]),
         )
-        rows = cur.fetchall()
+        rows = [_attach_whatsapp_status(r) for r in cur.fetchall()]
 
         cur.execute(
             """
@@ -271,7 +293,8 @@ def create_patient(hospital_id, data, admin_id, actor_role="admin"):
     category = (data.get("category") or "").strip()[:80] or None
     tag_list = parse_tags_list(data.get("tags"))
     tags_str = ";".join(tag_list)[:255] or None
-    consent_status = validate_consent_status(data.get("consent_status"), default=DEFAULT_CONSENT_STATUS)
+    raw_pref = data.get("whatsapp_status") if data.get("whatsapp_status") is not None else data.get("consent_status")
+    consent_status = validate_consent_status(raw_pref, default=DEFAULT_CONSENT_STATUS)
     if actor_role not in {"super_admin", "admin", "staff"} and consent_status == "opted_in":
         raise APIError("Only Hospital Admin or Hospital Staff can record patient opt-in consent.", 403)
     opt_out_reason = (data.get("opt_out_reason") or "").strip()[:255] or None
@@ -373,7 +396,7 @@ def get_patient_by_id(hospital_id, patient_id, include_deleted=False):
             (patient_id, hospital_id),
         )
         patient["consent_history"] = cur.fetchall()
-    return patient
+    return _attach_whatsapp_status(patient)
 
 
 def update_patient(hospital_id, patient_id, data, admin_id, actor_role="admin"):
@@ -431,9 +454,10 @@ def update_patient(hospital_id, patient_id, data, admin_id, actor_role="admin"):
 
     notes = (data.get("notes") or "").strip()[:500] or None if "notes" in data else existing["notes"]
 
+    raw_new_pref = data.get("whatsapp_status") if data.get("whatsapp_status") is not None else data.get("consent_status")
     new_consent = (
-        validate_consent_status(data["consent_status"])
-        if data.get("consent_status") is not None
+        validate_consent_status(raw_new_pref)
+        if raw_new_pref is not None
         else existing["consent_status"]
     )
     consent_changed = new_consent != existing["consent_status"]

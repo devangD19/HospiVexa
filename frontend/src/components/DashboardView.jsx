@@ -36,7 +36,7 @@ export default function DashboardView({ onNavigate }) {
           api.getHealth(),
           api.getWhatsappStatus(),
           api.getPatients({ limit: 1 }),
-          api.getPatients({ consent_status: 'opted_out', limit: 1 }),
+          api.getPatients({ whatsapp_status: 'unsubscribed', limit: 1 }),
           api.getTemplates(),
           api.getCampaigns({ limit: 6 }),
         ]);
@@ -106,7 +106,7 @@ export default function DashboardView({ onNavigate }) {
             <span className="kpi-icon"><IconUsers size={16} /></span>
           </div>
           <div className="kpi-value">{patientTotal}</div>
-          <div className="kpi-meta tabular">{optedOutTotal} opted out</div>
+          <div className="kpi-meta tabular">{optedOutTotal} unsubscribed</div>
         </div>
 
         <div className="kpi-card">
@@ -238,8 +238,9 @@ export default function DashboardView({ onNavigate }) {
           <div className="card card-subtle">
             <h3 className="card-title" style={{ marginBottom: 6 }}>Compliance Reminder</h3>
             <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
-              Only <strong>opted-in</strong> patients receive campaign messages. Newly created and
-              imported contacts default to <code>pending</code> until explicit consent is recorded.
+              Only <strong>subscribed</strong> patients receive WhatsApp campaigns. New contacts
+              default to <strong>unsubscribed</strong> until explicit opt-in is recorded, and
+              <code>STOP</code> replies unsubscribe automatically.
             </p>
           </div>
         </aside>

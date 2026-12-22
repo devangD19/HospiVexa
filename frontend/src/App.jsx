@@ -99,7 +99,7 @@ function buildNavGroups(admin) {
   const role = admin?.role;
   const operationsItems = [
     { id: 'dashboard', label: 'Overview', subtitle: 'Hospital communication summary', icon: IconDashboard },
-    { id: 'patients', label: 'Patient Contacts', subtitle: role === 'staff' ? 'Add, update & record consent' : 'Directory, consent & CSV imports', icon: IconUsers },
+    { id: 'patients', label: 'Patient Contacts', subtitle: role === 'staff' ? 'Add, update & WhatsApp status' : 'Directory, WhatsApp status & CSV imports', icon: IconUsers },
     { id: 'segments', label: 'Tags & Segments', subtitle: 'Reusable hospital-scoped audiences', icon: IconList },
   ];
   if (canViewTemplates(role)) {

@@ -32,7 +32,7 @@ def get_patients():
         search=request.args.get("search"),
         department=request.args.get("department"),
         category=request.args.get("category"),
-        consent_status=request.args.get("consent_status"),
+        consent_status=request.args.get("whatsapp_status") or request.args.get("consent_status"),
         tag=request.args.get("tag"),
         gender=request.args.get("gender"),
         min_age=request.args.get("min_age"),
@@ -60,7 +60,7 @@ def download_patients_csv():
     """Export active patients in the caller's hospital as a formula-safe CSV."""
     csv_text = export_patients_csv(
         hospital_id=g.hospital_id,
-        consent_status=request.args.get("consent_status"),
+        consent_status=request.args.get("whatsapp_status") or request.args.get("consent_status"),
         department=request.args.get("department"),
         tag=request.args.get("tag"),
     )
@@ -131,13 +131,15 @@ def edit_patient(patient_id):
 @patient_bp.route("/<int:patient_id>/consent", methods=["PATCH"])
 @require_hospital_access()
 def patch_consent(patient_id):
-    """Update patient consent status with full audit history (Hospital Admin & Staff may record opt-in)."""
-    data = request.get_json(silent=True)
-    validate_required_fields(data, ["consent_status"])
+    """Update patient WhatsApp subscription status (subscribed/unsubscribed or legacy opted_in/opted_out/pending)."""
+    data = request.get_json(silent=True) or {}
+    pref_value = data.get("whatsapp_status") if data.get("whatsapp_status") is not None else data.get("consent_status")
+    if pref_value is None or str(pref_value).strip() == "":
+        raise APIError("Missing required field(s): whatsapp_status (or consent_status).", 400)
     patient = update_patient_consent(
         hospital_id=g.hospital_id,
         patient_id=patient_id,
-        consent_status=data["consent_status"],
+        consent_status=pref_value,
         reason=data.get("reason"),
         admin_id=g.current_admin["id"],
         source=(data.get("source") or "admin_ui").strip().lower(),
@@ -149,9 +151,13 @@ def patch_consent(patient_id):
         resource_type="patient",
         resource_id=patient_id,
         hospital_id=g.hospital_id,
-        details={"new_status": patient["consent_status"], "hospital_id": g.hospital_id},
+        details={
+            "new_status": patient["consent_status"],
+            "whatsapp_status": patient["whatsapp_status"],
+            "hospital_id": g.hospital_id,
+        },
     )
-    return jsonify({"message": "Patient consent updated.", "patient": patient}), 200
+    return jsonify({"message": f"WhatsApp status updated to {patient['whatsapp_status']}.", "patient": patient}), 200
 
 
 @patient_bp.route("/<int:patient_id>", methods=["DELETE"])

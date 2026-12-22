@@ -35,9 +35,15 @@ const MAPPABLE_FIELDS = [
 ];
 
 function consentBadgeClass(status) {
-  if (status === 'opted_in') return 'badge badge-sage';
-  if (status === 'opted_out') return 'badge badge-terracotta';
-  return 'badge badge-ochre';
+  if (status === 'opted_in' || status === 'subscribed') return 'badge badge-sage';
+  return 'badge badge-neutral';
+}
+
+function whatsappStatusLabel(patient) {
+  if (patient?.whatsapp_status) {
+    return patient.whatsapp_status === 'subscribed' ? 'Subscribed' : 'Unsubscribed';
+  }
+  return patient?.consent_status === 'opted_in' ? 'Subscribed' : 'Unsubscribed';
 }
 
 export default function PatientsView({ admin }) {
@@ -112,7 +118,10 @@ export default function PatientsView({ admin }) {
 
   function startCreate() {
     setEditingId(null);
-    setForm(EMPTY_FORM);
+    setForm({
+      ...EMPTY_FORM,
+      consent_status: 'pending',
+    });
     setShowForm(true);
   }
 
@@ -149,7 +158,10 @@ export default function PatientsView({ admin }) {
         setNotice('Patient contact created.');
       }
       setShowForm(false);
-      setForm(EMPTY_FORM);
+      setForm({
+      ...EMPTY_FORM,
+      consent_status: 'pending',
+    });
       setEditingId(null);
       loadPatients(page);
     } catch (err) {
@@ -158,15 +170,16 @@ export default function PatientsView({ admin }) {
   }
 
   async function handleConsentToggle(patient) {
-    const nextStatus = patient.consent_status === 'opted_in' ? 'opted_out' : 'opted_in';
-    const label = nextStatus === 'opted_in' ? 'opt IN' : 'opt OUT';
-    if (!window.confirm(`Confirm consent change: mark "${patient.full_name}" as ${label}?`)) return;
-    const reason = nextStatus === 'opted_out' ? 'Admin marked opted out' : 'Admin recorded explicit opt-in';
+    const isSubscribed = patient.consent_status === 'opted_in' || patient.whatsapp_status === 'subscribed';
+    const nextStatus = isSubscribed ? 'unsubscribed' : 'subscribed';
+    const label = isSubscribed ? 'UNSUBSCRIBED' : 'SUBSCRIBED';
+    if (!window.confirm(`Update WhatsApp status for "${patient.full_name}" to ${label}?`)) return;
+    const reason = isSubscribed ? 'Marked unsubscribed in patient directory' : 'Explicit opt-in recorded in patient directory';
     setError('');
     setNotice('');
     try {
-      await api.updatePatientConsent(patient.id, { consent_status: nextStatus, reason });
-      setNotice(`Consent updated to ${nextStatus} for ${patient.full_name}.`);
+      await api.updatePatientConsent(patient.id, { whatsapp_status: nextStatus, reason });
+      setNotice(`WhatsApp status updated to ${nextStatus} for ${patient.full_name}.`);
       loadPatients(page);
     } catch (err) {
       setError(err.message);
@@ -291,7 +304,7 @@ export default function PatientsView({ admin }) {
           <div className="card-header">
             <div>
               <h3 className="card-title">{editingId ? 'Edit Patient Contact' : 'New Patient Contact'}</h3>
-              <p className="card-desc">Contacts default to pending until explicit WhatsApp consent is recorded.</p>
+              <p className="card-desc">New contacts default to Unsubscribed until explicit WhatsApp opt-in is recorded.</p>
             </div>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowForm(false)}>Cancel</button>
           </div>
@@ -317,11 +330,14 @@ export default function PatientsView({ admin }) {
             <div className="field"><label>Preferred Language</label><input className="input" value={form.preferred_language} onChange={(e) => setForm({ ...form, preferred_language: e.target.value })} /></div>
             <div className="field"><label>Tags</label><input className="input" placeholder="outpatient;annual-checkup" value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} /></div>
             <div className="field">
-              <label>Consent Status</label>
-              <select className="select" value={form.consent_status} onChange={(e) => setForm({ ...form, consent_status: e.target.value })}>
-                <option value="pending">Pending</option>
-                {canManageOptIn && <option value="opted_in">Opted In</option>}
-                <option value="opted_out">Opted Out</option>
+              <label>WhatsApp Status</label>
+              <select
+                className="select"
+                value={form.consent_status === 'opted_in' ? 'opted_in' : 'opted_out'}
+                onChange={(e) => setForm({ ...form, consent_status: e.target.value })}
+              >
+                <option value="opted_out">Unsubscribed (Default)</option>
+                {canManageOptIn && <option value="opted_in">Subscribed (Explicit Opt-In)</option>}
               </select>
             </div>
             <div className="field"><label>Notes (Non-medical)</label><input className="input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
@@ -342,11 +358,10 @@ export default function PatientsView({ admin }) {
               <option value="">All Tags</option>
               {tagsList.map((t) => <option key={t.tag} value={t.tag}>{t.tag} ({t.patient_count})</option>)}
             </select>
-            <select className="select" style={{ maxWidth: 150 }} value={consentFilter} onChange={(e) => { setConsentFilter(e.target.value); setPage(1); }}>
-              <option value="">All Consent</option>
-              <option value="opted_in">Opted In</option>
-              <option value="pending">Pending</option>
-              <option value="opted_out">Opted Out</option>
+            <select className="select" style={{ maxWidth: 165 }} value={consentFilter} onChange={(e) => { setConsentFilter(e.target.value); setPage(1); }}>
+              <option value="">All WhatsApp Status</option>
+              <option value="subscribed">Subscribed</option>
+              <option value="unsubscribed">Unsubscribed</option>
             </select>
             <select className="select" style={{ maxWidth: 140 }} value={`${sortBy}:${sortDir}`} onChange={(e) => { const [sb, sd] = e.target.value.split(':'); setSortBy(sb); setSortDir(sd); }}>
               <option value="id:desc">Newest first</option>
@@ -367,7 +382,7 @@ export default function PatientsView({ admin }) {
                 <th>Phone</th>
                 <th>Age / Gender</th>
                 <th>Department / Tags</th>
-                <th>Consent</th>
+                <th>WhatsApp Status</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -389,13 +404,13 @@ export default function PatientsView({ admin }) {
                       <div>{p.department || '—'}</div>
                       {p.tags && <div className="cell-secondary">{p.tags}</div>}
                     </td>
-                    <td><span className={consentBadgeClass(p.consent_status)}>{p.consent_status.replace('_', ' ')}</span></td>
+                    <td><span className={consentBadgeClass(p.consent_status)}>{whatsappStatusLabel(p)}</span></td>
                     <td>
                       <div className="row-actions">
                         {canEdit && <button type="button" className="btn btn-secondary btn-sm" onClick={() => startEdit(p)}>Edit</button>}
                         {(p.consent_status === 'opted_in' || canManageOptIn) && (
                           <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleConsentToggle(p)}>
-                            {p.consent_status === 'opted_in' ? 'Opt Out' : 'Opt In'}
+                            {p.consent_status === 'opted_in' ? 'Unsubscribe' : 'Subscribe'}
                           </button>
                         )}
                         {canArchive && <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDelete(p)}>Archive</button>}

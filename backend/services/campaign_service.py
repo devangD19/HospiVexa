@@ -382,6 +382,7 @@ def preview_campaign(hospital_id, campaign_id):
         "status": campaign["status"],
         "eligible_count": int(campaign["total_recipients"] or 0),
         "skipped_count": int(campaign.get("skipped_opt_out_count") or 0),
+        "excluded_count": int(campaign.get("skipped_opt_out_count") or 0),
         "sample_patient": sample_rec.get("patient_name") if sample_rec else None,
         "rendered": {
             "header": render_template_text(campaign.get("template_header"), header_vars),
