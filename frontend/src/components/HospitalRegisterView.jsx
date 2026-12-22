@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { api } from '../api/client';
 import {
+  BrandLogo,
   IconAlert,
   IconCheckCircle,
   IconEye,
@@ -210,6 +211,9 @@ export default function HospitalRegisterView({
   return (
     <div>
       <div style={{ marginBottom: 16 }}>
+        <div style={{ marginBottom: 10 }}>
+          <BrandLogo size={32} variant="horizontal" />
+        </div>
         <h1>Register your hospital</h1>
         <p className="muted" style={{ margin: 0 }}>
           Create your self-service hospital workspace. Verify your email and start engaging patients right away.

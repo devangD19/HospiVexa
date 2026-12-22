@@ -1,11 +1,5 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { api, getStoredToken, setStoredToken, setUnauthorizedHandler } from './api/client';
-import AnalyticsView from './components/AnalyticsView';
-import CampaignsView from './components/CampaignsView';
-import DashboardView from './components/DashboardView';
-import HospiBotPlaceholderView from './components/HospiBotPlaceholderView';
-import HospiBotWidget from './components/HospiBotWidget';
-import HospitalOnboardingView from './components/HospitalOnboardingView';
 import {
   BrandLogo,
   IconBook,
@@ -24,16 +18,23 @@ import {
 import LegalPageView from './components/LegalPageView';
 import LocalEmailPreviewModal from './components/LocalEmailPreviewModal';
 import LoginView from './components/LoginView';
-import LogsView from './components/LogsView';
-import PatientsView from './components/PatientsView';
-import PlatformAdminView from './components/PlatformAdminView';
-import PlatformAuditLogsView from './components/PlatformAuditLogsView';
-import PlatformTemplateLibraryView from './components/PlatformTemplateLibraryView';
-import SettingsView from './components/SettingsView';
-import SegmentsView from './components/SegmentsView';
-import TemplatesView from './components/TemplatesView';
 import TokenActionView from './components/TokenActionView';
-import WhatsappConfigView from './components/WhatsappConfigView';
+
+const AnalyticsView = lazy(() => import('./components/AnalyticsView'));
+const CampaignsView = lazy(() => import('./components/CampaignsView'));
+const DashboardView = lazy(() => import('./components/DashboardView'));
+const HospiBotPlaceholderView = lazy(() => import('./components/HospiBotPlaceholderView'));
+const HospiBotWidget = lazy(() => import('./components/HospiBotWidget'));
+const HospitalOnboardingView = lazy(() => import('./components/HospitalOnboardingView'));
+const LogsView = lazy(() => import('./components/LogsView'));
+const PatientsView = lazy(() => import('./components/PatientsView'));
+const PlatformAdminView = lazy(() => import('./components/PlatformAdminView'));
+const PlatformAuditLogsView = lazy(() => import('./components/PlatformAuditLogsView'));
+const PlatformTemplateLibraryView = lazy(() => import('./components/PlatformTemplateLibraryView'));
+const SettingsView = lazy(() => import('./components/SettingsView'));
+const SegmentsView = lazy(() => import('./components/SegmentsView'));
+const TemplatesView = lazy(() => import('./components/TemplatesView'));
+const WhatsappConfigView = lazy(() => import('./components/WhatsappConfigView'));
 import {
   canConfigureWhatsapp,
   canManageHospitalProfile,
@@ -291,9 +292,9 @@ export default function App() {
   if (booting) {
     return (
       <div className="auth-main" style={{ minHeight: '100vh' }}>
-        <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '18px 24px' }}>
-          <BrandLogo size={26} />
-          <span className="muted" style={{ fontSize: 13.5 }}>Loading Hospivexa workspace…</span>
+        <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '18px 24px' }} role="status" aria-live="polite">
+          <BrandLogo size={32} variant="mark" />
+          <span className="muted" style={{ fontSize: 13.5 }}>Loading HospiVexa workspace…</span>
         </div>
       </div>
     );
@@ -380,13 +381,10 @@ export default function App() {
       />
 
       <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Primary navigation">
-        <div className="sidebar-brand">
-          <BrandLogo size={30} />
-          <div>
-            <div className="brand-wordmark">Hospivexa</div>
-            <div className="brand-tagline">
-              {platformUser ? 'Platform Administration' : admin.hospital_name || 'Hospital Workspace'}
-            </div>
+        <div className="sidebar-brand" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+          <BrandLogo size={32} variant="horizontal" />
+          <div className="brand-tagline" style={{ paddingLeft: 2 }}>
+            {platformUser ? 'Platform Administration' : admin.hospital_name || 'Hospital Workspace'}
           </div>
         </div>
 
@@ -452,7 +450,7 @@ export default function App() {
               <IconMenu size={16} />
             </button>
             <div>
-              <h1 className="topbar-title">{currentNav?.label || 'Hospivexa'}</h1>
+              <h1 className="topbar-title">{currentNav?.label || 'HospiVexa'}</h1>
             </div>
             <span className="topbar-subtitle">· {currentNav?.subtitle || ''}</span>
           </div>
@@ -535,59 +533,61 @@ export default function App() {
               <strong>DEMO MODE:</strong> Showing fictional college demonstration data. Outbound WhatsApp sends are recorded strictly as <code>simulated</code> — the real Meta Cloud API is never called.
             </div>
           )}
-          {activeTab === 'platform_verification' && platformUser && <PlatformAdminView />}
-          {activeTab === 'platform_templates' && platformUser && <PlatformTemplateLibraryView />}
-          {activeTab === 'platform_audit_logs' && platformUser && <PlatformAuditLogsView />}
-          {activeTab === 'dashboard' && verifiedHospital && <DashboardView onNavigate={handleSelectTab} />}
-          {activeTab === 'patients' && verifiedHospital && <PatientsView admin={admin} />}
-          {activeTab === 'segments' && verifiedHospital && <SegmentsView admin={admin} />}
-          {activeTab === 'templates' && verifiedHospital && canViewTemplates(admin.role) && <TemplatesView admin={admin} />}
-          {activeTab === 'campaigns' && verifiedHospital && canViewCampaigns(admin.role) && <CampaignsView admin={admin} />}
-          {activeTab === 'whatsapp_config' && verifiedHospital && canConfigureWhatsapp(admin.role) && (
-            <WhatsappConfigView
-              admin={admin}
-              onStatusChange={(next) => setWaStatus(next?.connection_status || 'not_configured')}
-            />
-          )}
-          {activeTab === 'analytics' && verifiedHospital && canViewAnalytics(admin.role) && <AnalyticsView />}
-          {activeTab === 'logs' && verifiedHospital && canViewLogs(admin.role) && <LogsView />}
-          {activeTab === 'hospibot' && (verifiedHospital || platformUser) && <HospiBotPlaceholderView />}
-          {(activeTab === 'onboarding_status' ||
-            activeTab === 'onboarding_profile' ||
-            activeTab === 'onboarding_documents') && !platformUser && (
-            <HospitalOnboardingView
-              admin={admin}
-              emailNotice={onboardingNotice}
-              localEmailPreviewEnabled={platformInfo.local_email_preview_enabled}
-              onOpenEmailPreview={() => setEmailPreviewOpen(true)}
-              onRefreshUser={() => refreshAdmin(true)}
-              onEnterDashboard={() => handleSelectTab('dashboard')}
-              initialSection={
-                activeTab === 'onboarding_profile'
-                  ? 'profile'
-                  : activeTab === 'onboarding_documents'
-                  ? 'documents'
-                  : 'status'
-              }
-            />
-          )}
-          {activeTab === 'legal_terms' && <LegalPageView documentType="terms_of_service" />}
-          {activeTab === 'legal_privacy' && <LegalPageView documentType="privacy_policy" />}
-          {activeTab === 'legal_responsibility' && <LegalPageView documentType="hospital_responsibility_policy" />}
-          {activeTab === 'settings' && (
-            <SettingsView
-              admin={admin}
-              onSessionRevoked={(msg) => {
-                setStoredToken('');
-                setAdmin(null);
-                setSidebarOpen(false);
-                setSessionNotice(msg || 'Your password was updated. Please sign in again.');
-              }}
-            />
-          )}
+          <Suspense fallback={<div className="card muted" role="status" aria-live="polite">Loading view…</div>}>
+            {activeTab === 'platform_verification' && platformUser && <PlatformAdminView />}
+            {activeTab === 'platform_templates' && platformUser && <PlatformTemplateLibraryView />}
+            {activeTab === 'platform_audit_logs' && platformUser && <PlatformAuditLogsView />}
+            {activeTab === 'dashboard' && verifiedHospital && <DashboardView onNavigate={handleSelectTab} />}
+            {activeTab === 'patients' && verifiedHospital && <PatientsView admin={admin} />}
+            {activeTab === 'segments' && verifiedHospital && <SegmentsView admin={admin} />}
+            {activeTab === 'templates' && verifiedHospital && canViewTemplates(admin.role) && <TemplatesView admin={admin} />}
+            {activeTab === 'campaigns' && verifiedHospital && canViewCampaigns(admin.role) && <CampaignsView admin={admin} />}
+            {activeTab === 'whatsapp_config' && verifiedHospital && canConfigureWhatsapp(admin.role) && (
+              <WhatsappConfigView
+                admin={admin}
+                onStatusChange={(next) => setWaStatus(next?.connection_status || 'not_configured')}
+              />
+            )}
+            {activeTab === 'analytics' && verifiedHospital && canViewAnalytics(admin.role) && <AnalyticsView />}
+            {activeTab === 'logs' && verifiedHospital && canViewLogs(admin.role) && <LogsView />}
+            {activeTab === 'hospibot' && (verifiedHospital || platformUser) && <HospiBotPlaceholderView />}
+            {(activeTab === 'onboarding_status' ||
+              activeTab === 'onboarding_profile' ||
+              activeTab === 'onboarding_documents') && !platformUser && (
+              <HospitalOnboardingView
+                admin={admin}
+                emailNotice={onboardingNotice}
+                localEmailPreviewEnabled={platformInfo.local_email_preview_enabled}
+                onOpenEmailPreview={() => setEmailPreviewOpen(true)}
+                onRefreshUser={() => refreshAdmin(true)}
+                onEnterDashboard={() => handleSelectTab('dashboard')}
+                initialSection={
+                  activeTab === 'onboarding_profile'
+                    ? 'profile'
+                    : activeTab === 'onboarding_documents'
+                    ? 'documents'
+                    : 'status'
+                }
+              />
+            )}
+            {activeTab === 'legal_terms' && <LegalPageView documentType="terms_of_service" />}
+            {activeTab === 'legal_privacy' && <LegalPageView documentType="privacy_policy" />}
+            {activeTab === 'legal_responsibility' && <LegalPageView documentType="hospital_responsibility_policy" />}
+            {activeTab === 'settings' && (
+              <SettingsView
+                admin={admin}
+                onSessionRevoked={(msg) => {
+                  setStoredToken('');
+                  setAdmin(null);
+                  setSidebarOpen(false);
+                  setSessionNotice(msg || 'Your password was updated. Please sign in again.');
+                }}
+              />
+            )}
+          </Suspense>
 
           <footer style={{ marginTop: 24, paddingTop: 14, borderTop: '1px solid var(--border-subtle)', display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 12, color: 'var(--text-muted)' }}>
-            <span>Hospivexa Hospital Communication Platform</span>
+            <span>HospiVexa — Connecting Hospitals, Caring for Patients.</span>
             <button type="button" onClick={() => setPublicLegalDoc('terms_of_service')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-muted)', textDecoration: 'underline', cursor: 'pointer', fontSize: 12 }}>
               Terms of Service
             </button>
@@ -603,7 +603,11 @@ export default function App() {
       {emailPreviewOpen && platformInfo.local_email_preview_enabled && (
         <LocalEmailPreviewModal onClose={() => setEmailPreviewOpen(false)} />
       )}
-      {admin && (verifiedHospital || platformUser) && <HospiBotWidget />}
+      {admin && (verifiedHospital || platformUser) && (
+        <Suspense fallback={null}>
+          <HospiBotWidget />
+        </Suspense>
+      )}
     </div>
   );
 }

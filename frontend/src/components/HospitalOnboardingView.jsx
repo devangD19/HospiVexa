@@ -603,7 +603,7 @@ export default function HospitalOnboardingView({
               checked={Boolean(form.representative_authorized)}
               onChange={(e) => setForm({ ...form, representative_authorized: e.target.checked })}
             />
-            I confirm I am authorised to represent this hospital on Hospivexa.
+            I confirm I am authorised to represent this hospital on HospiVexa.
           </label>
 
           {isHospitalAdmin && (

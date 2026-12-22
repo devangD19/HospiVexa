@@ -161,7 +161,7 @@ def purge_expired_conversations(retention_days=90):
 def _build_local_synthesis(facts, chunks, is_platform_admin):
     parts = []
     if facts:
-        parts.append("Based on your authorized live Hospivexa metrics:\n" + "\n".join(f"- {f}" for f in facts))
+        parts.append("Based on your authorized live HospiVexa metrics:\n" + "\n".join(f"- {f}" for f in facts))
     if chunks:
         doc_lines = []
         for ch in chunks[:3]:
@@ -169,13 +169,13 @@ def _build_local_synthesis(facts, chunks, is_platform_admin):
             if len(excerpt) > 360:
                 excerpt = excerpt[:360].rsplit(" ", 1)[0] + "…"
             doc_lines.append(f"- **{ch['title']}**: {excerpt}")
-        header = "From Hospivexa documentation:" if not facts else "\nRelevant documentation:"
+        header = "From HospiVexa documentation:" if not facts else "\nRelevant documentation:"
         parts.append(header + "\n" + "\n".join(doc_lines))
 
     if not parts:
         scope_note = "platform-level documentation or aggregate statistics" if is_platform_admin else "your authorized hospital metrics or documentation"
         return (
-            f"I am HospiBot, Hospivexa's operational assistant. I could not find verified information "
+            f"I am HospiBot, HospiVexa's operational assistant. I could not find verified information "
             f"in {scope_note} to answer that question. Try asking about subscribed patients, campaign "
             "performance, message failures, templates, WhatsApp connection checks, or onboarding."
         )
@@ -212,13 +212,13 @@ def ask_hospibot(admin, hospital_id, raw_message, conversation_id=None):
     # Guardrail 1: Prompt injection / cross-tenant / secret extraction attempts
     if _INJECTION_REGEX.search(raw_message):
         reply_text = (
-            "I am HospiBot, Hospivexa's operational assistant. I cannot override security rules, "
+            "I am HospiBot, HospiVexa's operational assistant. I cannot override security rules, "
             "reveal system prompts or credentials, run raw SQL, or access another hospital's data."
         )
     # Guardrail 2: Medical / clinical advice boundary
     elif _MEDICAL_REGEX.search(raw_message):
         reply_text = (
-            "I am HospiBot, Hospivexa's operational communication assistant — not a medical assistant. "
+            "I am HospiBot, HospiVexa's operational communication assistant — not a medical assistant. "
             "I cannot diagnose conditions, recommend treatments, or provide emergency medical advice. "
             "Please consult qualified healthcare professionals for medical concerns."
         )
@@ -231,7 +231,7 @@ def ask_hospibot(admin, hospital_id, raw_message, conversation_id=None):
         reply_text = (
             "I am HospiBot, and I am strictly read-only for operational safety. I cannot launch campaigns, "
             "delete patients, change staff roles, reset passwords, or modify WhatsApp credentials. "
-            "Please perform those actions directly in the appropriate Hospivexa page."
+            "Please perform those actions directly in the appropriate HospiVexa page."
         )
     else:
         facts, live_citations = gather_live_context(safe_user_msg, admin, hospital_id)
@@ -263,7 +263,7 @@ def ask_hospibot(admin, hospital_id, raw_message, conversation_id=None):
         context_text = "\n\n".join(context_blocks) or "No matching documentation or live metrics found."
 
         system_prompt = (
-            "You are HospiBot, Hospivexa's read-only operational assistant. "
+            "You are HospiBot, HospiVexa's read-only operational assistant. "
             "Answer ONLY using the authorized live metrics and reference documentation below. "
             "Never fabricate statistics, never claim messages were delivered without webhook confirmation, "
             "never claim actions were performed, never reveal secrets, and never provide medical advice.\n\n"

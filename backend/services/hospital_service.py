@@ -221,10 +221,10 @@ def register_hospital(data, ip_address=None):
     verify_url = f"{app_base_url}/verify-email?token={raw_token}"
     email_result = send_email(
         to_email=email,
-        subject="Verify your Hospivexa hospital account email",
+        subject="Verify your HospiVexa hospital account email",
         body_text=(
             f"Hello {representative_name},\n\n"
-            f"Thank you for registering {official_name} on Hospivexa.\n"
+            f"Thank you for registering {official_name} on HospiVexa.\n"
             f"Verify your email address using this single-use link:\n{verify_url}\n\n"
             "Note: Please verify your email address to activate your self-service hospital workspace, "
             "then complete your hospital profile and upload applicable registration documents for record-keeping."

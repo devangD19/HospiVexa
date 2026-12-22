@@ -1217,4 +1217,37 @@ td.num, th.num {
   .kpi-grid {
     grid-template-columns: 1fr;
   }
+
+  .topbar {
+    gap: 8px;
+  }
+
+  .topbar-right {
+    gap: 6px;
+  }
+}
+
+/* Accessibility & Polish (Phase 10) */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #3F6A58;
+  outline-offset: 2px;
+}
+
+.brand-logo-img {
+  user-select: none;
+}
+
+.table-wrap {
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }

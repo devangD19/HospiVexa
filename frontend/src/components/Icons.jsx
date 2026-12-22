@@ -1,36 +1,51 @@
 /**
- * Minimal, flat monochrome icons (1.5px stroke) and the Hospivexa brand mark.
+ * Minimal, flat monochrome icons (1.5px stroke) and the official HospiVexa logo.
  * No gradients, glows, or decorative embellishments.
  */
 
-export function BrandLogo({ size = 30 }) {
+import { useState } from 'react';
+
+const LOGO_ASSETS = {
+  mark: '/assets/hospivexa-mark.png',
+  horizontal: '/assets/hospivexa-logo-horizontal.png',
+  light: '/assets/hospivexa-logo-light.png',
+  vertical: '/assets/hospivexa-logo-vertical.png',
+};
+
+export function BrandLogo({ size = 30, variant = 'mark', alt = 'HospiVexa', className = '' }) {
+  const [failed, setFailed] = useState(false);
+  const src = LOGO_ASSETS[variant] || LOGO_ASSETS.mark;
+
+  if (failed) {
+    return (
+      <span
+        className={`brand-wordmark ${className}`}
+        style={{ fontSize: Math.max(13, Math.round(size * 0.55)), fontWeight: 700, color: variant === 'light' ? '#F7F6F2' : '#292D2A' }}
+      >
+        HospiVexa
+      </span>
+    );
+  }
+
+  const isHorizontal = variant === 'horizontal' || variant === 'light';
+  const isVertical = variant === 'vertical';
+
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 32 32"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <rect width="32" height="32" rx="6" fill="#3F6A58" />
-      <path
-        d="M16 8.5V23.5M8.5 16H23.5"
-        stroke="#F7F6F2"
-        strokeWidth="3"
-        strokeLinecap="round"
-      />
-      <rect
-        x="4.5"
-        y="4.5"
-        width="23"
-        height="23"
-        rx="3.5"
-        stroke="#C5D6CC"
-        strokeWidth="1"
-        strokeOpacity="0.65"
-      />
-    </svg>
+    <img
+      src={src}
+      alt={alt}
+      className={`brand-logo-img ${className}`}
+      onError={() => setFailed(true)}
+      style={{
+        height: size,
+        width: isHorizontal || isVertical ? 'auto' : size,
+        maxWidth: '100%',
+        objectFit: 'contain',
+        display: 'block',
+        borderRadius: variant === 'mark' ? 6 : 4,
+        flexShrink: 0,
+      }}
+    />
   );
 }
 

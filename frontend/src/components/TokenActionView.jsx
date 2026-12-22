@@ -65,9 +65,8 @@ export default function TokenActionView({
   return (
     <div className="auth-main" style={{ minHeight: '100vh', background: 'var(--bg-page)' }}>
       <div className="auth-card" style={{ maxWidth: 430 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 18 }}>
-          <BrandLogo size={28} />
-          <span className="brand-wordmark">Hospivexa</span>
+        <div style={{ marginBottom: 18 }}>
+          <BrandLogo size={34} variant="horizontal" />
         </div>
 
         {mode === 'verify-email' ? (

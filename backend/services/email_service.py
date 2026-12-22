@@ -10,6 +10,7 @@
 
 from datetime import datetime, timezone
 from email.message import EmailMessage
+import html
 import json
 import logging
 from pathlib import Path
@@ -188,6 +189,24 @@ def send_email(to_email, subject, body_text, category="general", metadata=None):
     msg["To"] = to_email
     msg["Subject"] = subject
     msg.set_content(body_text)
+
+    app_base = str(_cfg("APP_BASE_URL", Config.APP_BASE_URL) or "").rstrip("/")
+    logo_html = (
+        f'<img src="{html.escape(app_base)}/assets/hospivexa-logo-light.png" alt="HospiVexa" style="height:32px;display:block;" />'
+        if app_base.startswith(("https://", "http://"))
+        else '<strong style="color:#F7F6F2;font-size:18px;">HospiVexa</strong>'
+    )
+    escaped_body = html.escape(body_text or "").replace("\n", "<br />")
+    html_body = (
+        '<!doctype html><html><body style="margin:0;padding:24px;background:#F7F6F2;font-family:Arial,sans-serif;color:#292D2A;">'
+        '<div style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid #DDD8CE;border-radius:8px;overflow:hidden;">'
+        f'<div style="background:#1F4A37;padding:18px 24px;">{logo_html}'
+        '<div style="color:#D7E0DA;font-size:11px;margin-top:4px;">Connecting Hospitals, Caring for Patients.</div></div>'
+        f'<div style="padding:24px;font-size:14px;line-height:1.6;">{escaped_body}</div>'
+        '<div style="padding:12px 24px;background:#F0EEE8;color:#5F645F;font-size:11px;">'
+        'Sent by HospiVexa · Hospital Communication Platform</div></div></body></html>'
+    )
+    msg.add_alternative(html_body, subtype="html")
 
     try:
         with smtplib.SMTP(host, port, timeout=15) as server:

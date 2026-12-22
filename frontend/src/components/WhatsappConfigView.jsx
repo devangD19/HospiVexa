@@ -192,7 +192,7 @@ export default function WhatsappConfigView({ admin, onStatusChange }) {
           <span>
             <strong>DEMO MODE Active:</strong> Real Meta Graph API verification and live test message delivery are disabled.
             No connection is marked as Connected and no WhatsApp message is actually sent in demo mode. Local templates,
-            patient lists, and other Hospivexa features remain fully usable.
+            patient lists, and other HospiVexa features remain fully usable.
           </span>
         </div>
       )}
@@ -496,7 +496,7 @@ export default function WhatsappConfigView({ admin, onStatusChange }) {
                 </span>
               </li>
               <li>Enter the exact <strong>Webhook Verify Token</strong> saved above and click <em>Verify and Save</em>.</li>
-              <li>Save your <strong>Meta App Secret</strong> so Hospivexa can validate <code>X-Hub-Signature-256</code> on every POST webhook (fail-closed).</li>
+              <li>Save your <strong>Meta App Secret</strong> so HospiVexa can validate <code>X-Hub-Signature-256</code> on every POST webhook (fail-closed).</li>
               <li>Subscribe to the <code>messages</code> webhook field for delivery/read statuses and <code>STOP</code>/<code>START</code> patient opt-out handling.</li>
             </ol>
           </section>

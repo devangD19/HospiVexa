@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
-import { IconAlert, IconMessageCircle, IconSend } from './Icons';
+import {
+  BrandLogo,
+  IconAlert,
+  IconMessageCircle,
+  IconSend,
+} from './Icons';
 
 export function renderSafeLines(text) {
   return String(text || '')
@@ -138,9 +143,9 @@ export default function HospiBotWidget() {
             }}
           >
             <div>
-              <div style={{ fontWeight: 600, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <IconMessageCircle size={15} />
-                HospiBot Assistant
+              <div style={{ fontWeight: 600, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 7 }}>
+                <BrandLogo size={20} variant="mark" />
+                HospiVexa · HospiBot
               </div>
               <div style={{ fontSize: 11, color: '#C9C5BB' }}>
                 {status?.provider_status?.label || 'Operational RAG assistant (read-only)'}
@@ -205,7 +210,7 @@ export default function HospiBotWidget() {
           <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
             {messages.length === 0 && (
               <div style={{ background: '#F0EEE8', border: '1px solid #DDD8CE', borderRadius: 8, padding: 11, fontSize: 12.5, color: '#292D2A', lineHeight: 1.5 }}>
-                <strong>Hello! I am HospiBot.</strong> I answer Hospivexa operational questions using
+                <strong>Hello! I am HospiBot.</strong> I answer HospiVexa operational questions using
                 your authorized live metrics and documentation. I am read-only and do not give medical advice.
                 {suggestions.length > 0 && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>

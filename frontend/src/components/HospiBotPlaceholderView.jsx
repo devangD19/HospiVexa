@@ -95,7 +95,7 @@ export default function HospiBotPlaceholderView() {
       <div className="page-intro">
         <div>
           <h2>HospiBot</h2>
-          <p>RAG-backed operational assistant grounded in authorized metrics and Hospivexa documentation.</p>
+          <p>RAG-backed operational assistant grounded in authorized metrics and HospiVexa documentation.</p>
         </div>
         <span className={`badge ${status?.provider_status?.available ? 'badge-sage' : 'badge-ochre'}`}>
           {status?.provider_status?.label || 'Loading…'}

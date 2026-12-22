@@ -20,8 +20,7 @@ export default function LegalPageView({ documentType, onBack, standalone = false
       {standalone && (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <BrandLogo size={28} />
-            <span className="brand-wordmark">Hospivexa</span>
+            <BrandLogo size={32} variant="horizontal" />
           </div>
           {onBack && (
             <button type="button" className="btn btn-secondary btn-sm" onClick={onBack}>

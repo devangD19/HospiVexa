@@ -72,12 +72,9 @@ export default function LoginView({
     <div className="auth-shell">
       <aside className="auth-aside" aria-label="Platform overview">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-            <BrandLogo size={34} />
-            <div>
-              <div className="brand-wordmark" style={{ fontSize: 18 }}>Hospivexa</div>
-              <div className="brand-tagline">Connecting Hospitals, Caring for Patients.</div>
-            </div>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
+            <BrandLogo size={38} variant="horizontal" />
+            <div className="brand-tagline">Connecting Hospitals, Caring for Patients.</div>
           </div>
 
           <h2 className="auth-aside-title">
@@ -171,14 +168,13 @@ export default function LoginView({
           ) : (
             <>
               <div style={{ marginBottom: 20 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 10 }}>
-                  <BrandLogo size={26} />
-                  <span style={{ fontWeight: 700, fontSize: 15, color: '#292D2A' }}>Hospivexa</span>
+                <div style={{ marginBottom: 14 }}>
+                  <BrandLogo size={36} variant="horizontal" />
                 </div>
-                <h1>{mode === 'register' ? 'Initial Platform Admin Setup' : 'Sign in to Hospivexa'}</h1>
+                <h1>{mode === 'register' ? 'Initial Platform Admin Setup' : 'Sign in to HospiVexa'}</h1>
                 <p className="muted" style={{ margin: 0 }}>
                   {mode === 'register'
-                    ? 'No administrator exists yet. Create the primary Platform Admin account to initialize Hospivexa.'
+                    ? 'No administrator exists yet. Create the primary Platform Admin account to initialize HospiVexa.'
                     : 'Connecting Hospitals, Caring for Patients.'}
                 </p>
               </div>

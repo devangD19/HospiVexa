@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import {
+  BrandLogo,
   IconAlert,
   IconCheckCircle,
   IconEye,
@@ -132,6 +133,9 @@ export default function ForgotPasswordView({
   return (
     <div>
       <div style={{ marginBottom: 18 }}>
+        <div style={{ marginBottom: 10 }}>
+          <BrandLogo size={32} variant="horizontal" />
+        </div>
         <h1>Password recovery</h1>
         <p className="muted" style={{ margin: 0 }}>
           {step === 1 && 'Step 1 of 3 — Enter your registered email to request a 6-digit OTP.'}

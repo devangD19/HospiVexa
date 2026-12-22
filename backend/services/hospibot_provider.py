@@ -114,7 +114,7 @@ def generate_answer(system_prompt, user_message, local_synthesis_fn):
             "provider_used": "unavailable",
             "text": (
                 "HospiBot AI responses are currently disabled by platform configuration. "
-                "Please refer to the Hospivexa user guide or ask your administrator to enable HospiBot."
+                "Please refer to the HospiVexa user guide or ask your administrator to enable HospiBot."
             ),
         }
 
