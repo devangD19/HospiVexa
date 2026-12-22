@@ -169,6 +169,7 @@ export default function PlatformAdminView() {
                 <th>Hospital</th>
                 <th>City / State</th>
                 <th>Licence No.</th>
+                <th>Onboarding</th>
                 <th className="num">Docs</th>
                 <th className="num">Staff</th>
                 <th>Status</th>
@@ -177,9 +178,14 @@ export default function PlatformAdminView() {
             </thead>
             <tbody>
               {hospitals.length === 0 ? (
-                <tr><td colSpan={7} className="table-empty">No hospital applications found.</td></tr>
+                <tr><td colSpan={8} className="table-empty">No registered hospitals found.</td></tr>
               ) : (
-                hospitals.map((h) => (
+                hospitals.map((h) => {
+                  const setupDone = Boolean(
+                    h.onboarding_completed_at ||
+                      (h.verified_admin_count > 0 && h.city && h.state && (h.document_count > 0 || h.documents_not_applicable))
+                  );
+                  return (
                   <tr key={h.id}>
                     <td>
                       <div className="cell-primary">{h.official_name}</div>
@@ -187,6 +193,11 @@ export default function PlatformAdminView() {
                     </td>
                     <td>{[h.city, h.state].filter(Boolean).join(', ') || '—'}</td>
                     <td>{h.registration_number || '—'}</td>
+                    <td>
+                      <span className={setupDone ? 'badge badge-sage' : 'badge badge-ochre'}>
+                        {setupDone ? 'Complete' : 'In Progress'}
+                      </span>
+                    </td>
                     <td className="num">{h.document_count}</td>
                     <td className="num">{h.staff_count}</td>
                     <td>
@@ -196,11 +207,12 @@ export default function PlatformAdminView() {
                     </td>
                     <td>
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => inspectHospital(h.id)}>
-                        Review
+                        Inspect
                       </button>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -264,20 +276,11 @@ export default function PlatformAdminView() {
           </div>
 
           <div className="row-actions" style={{ marginTop: 4 }}>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleStatusAction('under_review')}>
-              Mark Under Review
-            </button>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleStatusAction('additional_info_required')}>
-              Request Additional Info
-            </button>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => handleStatusAction('active')}>
               Activate / Restore Workspace
             </button>
-            <button type="button" className="btn btn-danger btn-sm" onClick={() => handleStatusAction('rejected')}>
-              Reject
-            </button>
             <button type="button" className="btn btn-danger-solid btn-sm" onClick={() => handleStatusAction('suspended')}>
-              Suspend
+              Suspend Account
             </button>
           </div>
         </section>

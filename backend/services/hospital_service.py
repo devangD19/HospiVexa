@@ -262,7 +262,7 @@ def register_hospital(data, ip_address=None):
 
 
 def compute_onboarding_readiness(hospital):
-    """Compute honest self-service onboarding checklist strictly from DB records."""
+    """Compute honest self-service 5-step onboarding checklist strictly from DB records."""
     prof = hospital.get("profile") or {}
     docs = hospital.get("documents") or []
     email_verified = bool(hospital.get("has_verified_email"))
@@ -271,24 +271,54 @@ def compute_onboarding_readiness(hospital):
         for v in (
             hospital.get("official_name"),
             prof.get("hospital_type"),
+            hospital.get("official_email"),
+            hospital.get("contact_number"),
             prof.get("registered_address"),
             prof.get("city"),
             prof.get("state"),
+        )
+    )
+    representative_completed = all(
+        bool(str(v or "").strip())
+        for v in (
             prof.get("representative_name"),
+            prof.get("representative_designation"),
+            prof.get("representative_email"),
+            prof.get("representative_phone"),
         )
     )
     documents_uploaded = len(docs) > 0
+    documents_not_applicable = bool(prof.get("documents_not_applicable"))
+    documents_completed = documents_uploaded or documents_not_applicable
     restricted = (
         not bool(hospital.get("is_active", True))
         or hospital.get("verification_status") in RESTRICTED_HOSPITAL_STATUSES
     )
     workspace_active = bool(not restricted and email_verified)
+    all_steps_complete = bool(
+        email_verified and profile_completed and representative_completed and documents_completed and not restricted
+    )
+    missing_steps = []
+    if not email_verified:
+        missing_steps.append("email_verification")
+    if not profile_completed:
+        missing_steps.append("hospital_profile")
+    if not representative_completed:
+        missing_steps.append("authorized_representative")
+    if not documents_completed:
+        missing_steps.append("registration_documents")
+
     return {
         "email_verified": email_verified,
         "profile_completed": profile_completed,
+        "representative_completed": representative_completed,
         "documents_uploaded": documents_uploaded,
+        "documents_not_applicable": documents_not_applicable,
+        "documents_completed": documents_completed,
         "document_count": len(docs),
         "workspace_active": workspace_active,
+        "all_steps_complete": all_steps_complete,
+        "missing_steps": missing_steps,
         "is_restricted": restricted,
         "onboarding_completed_at": hospital.get("onboarding_completed_at"),
     }
@@ -314,7 +344,7 @@ def evaluate_and_activate_hospital(hospital_id):
     if status in {"pending", "under_review", "additional_info_required"}:
         updates.append("verification_status = 'active'")
         should_log = True
-    if readiness["email_verified"] and readiness["profile_completed"] and not hospital.get("onboarding_completed_at"):
+    if readiness["all_steps_complete"] and not hospital.get("onboarding_completed_at"):
         updates.append("onboarding_completed_at = UTC_TIMESTAMP()")
 
     if updates:
@@ -359,7 +389,7 @@ def get_hospital_detail(hospital_id):
         cur.execute(
             """
             SELECT id, hospital_id, document_type, original_filename, mime_type,
-                   file_size_bytes, uploaded_by, created_at
+                   file_size_bytes, uploaded_by, created_at, updated_at
             FROM hospital_documents
             WHERE hospital_id = %s
             ORDER BY id DESC
@@ -435,31 +465,30 @@ def update_hospital_profile(hospital_id, data):
     rep_phone_raw = data.get("representative_phone", prof.get("representative_phone"))
     rep_phone = normalize_phone_number(rep_phone_raw) if rep_phone_raw else None
     rep_authorized = bool(data.get("representative_authorized", prof.get("representative_authorized")))
+    docs_not_applicable = bool(data.get("documents_not_applicable", prof.get("documents_not_applicable", False)))
 
     submit_for_review = bool(data.get("submit_for_review", False))
     if submit_for_review:
         required_pairs = [
             (official_name, "official_name"),
             (data.get("hospital_type", prof.get("hospital_type")), "hospital_type"),
-            (data.get("legal_entity_name", prof.get("legal_entity_name")), "legal_entity_name"),
-            (data.get("registration_number", prof.get("registration_number")), "registration_number"),
-            (data.get("registration_authority", prof.get("registration_authority")), "registration_authority"),
+            (official_email, "official_email"),
+            (contact_number, "contact_number"),
             (data.get("registered_address", prof.get("registered_address")), "registered_address"),
             (data.get("city", prof.get("city")), "city"),
             (data.get("state", prof.get("state")), "state"),
-            (data.get("pin_code", prof.get("pin_code")), "pin_code"),
             (data.get("representative_name", prof.get("representative_name")), "representative_name"),
             (data.get("representative_designation", prof.get("representative_designation")), "representative_designation"),
+            (rep_email, "representative_email"),
+            (rep_phone, "representative_phone"),
         ]
         missing = [label for val, label in required_pairs if not (val and str(val).strip())]
         if missing:
             raise APIError(
-                f"Please complete required profile field(s) before submitting: {', '.join(missing)}",
+                f"Please complete required profile field(s) before saving: {', '.join(missing)}",
                 400,
                 {"missing_fields": missing},
             )
-        if not rep_authorized:
-            raise APIError("Please confirm authorisation to represent the hospital.", 400)
 
     with db_cursor(commit=True) as cur:
         cur.execute(
@@ -480,14 +509,14 @@ def update_hospital_profile(hospital_id, data):
                 registration_authority, registration_state, issue_date, expiry_date, gstin,
                 registered_address, operating_address, city, state, pin_code, country,
                 representative_name, representative_designation, representative_email,
-                representative_phone, representative_authorized, submitted_at
+                representative_phone, representative_authorized, documents_not_applicable, submitted_at
             ) VALUES (
                 %s, %s, %s, %s,
                 %s, %s, %s,
                 %s, %s, %s, %s, %s,
                 %s, %s, %s, %s, %s, %s,
                 %s, %s, %s,
-                %s, %s, IF(%s, UTC_TIMESTAMP(), NULL)
+                %s, %s, %s, IF(%s, UTC_TIMESTAMP(), NULL)
             )
             ON DUPLICATE KEY UPDATE
                 hospital_type = VALUES(hospital_type),
@@ -512,6 +541,7 @@ def update_hospital_profile(hospital_id, data):
                 representative_email = VALUES(representative_email),
                 representative_phone = VALUES(representative_phone),
                 representative_authorized = VALUES(representative_authorized),
+                documents_not_applicable = VALUES(documents_not_applicable),
                 submitted_at = IF(%s, UTC_TIMESTAMP(), submitted_at)
             """,
             (
@@ -538,6 +568,7 @@ def update_hospital_profile(hospital_id, data):
                 rep_email,
                 rep_phone,
                 rep_authorized,
+                docs_not_applicable,
                 submit_for_review,
                 submit_for_review,
             ),
@@ -616,6 +647,141 @@ def save_hospital_document(hospital_id, uploaded_by, document_type, raw_filename
         return cur.fetchone()
 
 
+def list_hospital_documents(hospital_id):
+    """List private document metadata strictly scoped to hospital_id."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, hospital_id, document_type, original_filename, mime_type,
+                   file_size_bytes, uploaded_by, created_at, updated_at
+            FROM hospital_documents
+            WHERE hospital_id = %s
+            ORDER BY id DESC
+            """,
+            (int(hospital_id),),
+        )
+        return cur.fetchall()
+
+
+def _validate_and_store_doc_bytes(hospital_id, raw_filename, file_bytes):
+    if not file_bytes:
+        raise APIError("Uploaded file is empty.", 400)
+    if len(file_bytes) > _max_doc_bytes():
+        raise APIError(f"File exceeds maximum size limit ({_max_doc_bytes() // (1024 * 1024)} MB).", 400)
+
+    ext = Path(raw_filename or "").suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise APIError("Only PDF, JPG, JPEG, and PNG files are allowed.", 400)
+    if not _detect_file_signature(file_bytes, ext):
+        raise APIError("File content does not match the declared file type (possible invalid or renamed file).", 400)
+
+    safe_original = _SAFE_NAME_REGEX.sub("_", Path(raw_filename or "document").name)[:200] or f"document{ext}"
+    stored_filename = f"{uuid.uuid4().hex}{ext}"
+    checksum = hashlib.sha256(file_bytes).hexdigest()
+    mime_type = _EXT_TO_MIME[ext]
+
+    storage_root = _storage_root()
+    root = storage_root / "hospital_documents" / str(int(hospital_id))
+    root.mkdir(parents=True, exist_ok=True)
+    target_path = (root / stored_filename).resolve()
+    if not str(target_path).startswith(str(storage_root)):
+        raise APIError("Invalid storage path.", 400)
+
+    target_path.write_bytes(file_bytes)
+    rel_path = f"hospital_documents/{int(hospital_id)}/{stored_filename}"
+    return {
+        "safe_original": safe_original,
+        "stored_filename": stored_filename,
+        "rel_path": rel_path,
+        "target_path": target_path,
+        "mime_type": mime_type,
+        "size_bytes": len(file_bytes),
+        "checksum": checksum,
+    }
+
+
+def replace_hospital_document(hospital_id, doc_id, uploaded_by, raw_filename, file_bytes, document_type=None):
+    """Replace an existing document belonging strictly to hospital_id atomically."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, hospital_id, document_type, storage_path
+            FROM hospital_documents
+            WHERE id = %s AND hospital_id = %s
+            """,
+            (int(doc_id), int(hospital_id)),
+        )
+        existing = cur.fetchone()
+    if not existing:
+        raise APIError("Document not found.", 404)
+
+    doc_type = (document_type or existing["document_type"]).strip().lower()
+    if doc_type not in ALLOWED_DOCUMENT_TYPES:
+        raise APIError(
+            f"Invalid document_type. Allowed: {', '.join(sorted(ALLOWED_DOCUMENT_TYPES))}.",
+            400,
+        )
+
+    stored = _validate_and_store_doc_bytes(hospital_id, raw_filename, file_bytes)
+    try:
+        with db_cursor(commit=True) as cur:
+            cur.execute(
+                """
+                UPDATE hospital_documents
+                SET document_type = %s,
+                    original_filename = %s,
+                    stored_filename = %s,
+                    storage_path = %s,
+                    mime_type = %s,
+                    file_size_bytes = %s,
+                    sha256_checksum = %s,
+                    uploaded_by = %s
+                WHERE id = %s AND hospital_id = %s
+                """,
+                (
+                    doc_type,
+                    stored["safe_original"],
+                    stored["stored_filename"],
+                    stored["rel_path"],
+                    stored["mime_type"],
+                    stored["size_bytes"],
+                    stored["checksum"],
+                    uploaded_by,
+                    int(doc_id),
+                    int(hospital_id),
+                ),
+            )
+    except Exception:
+        try:
+            stored["target_path"].unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+    # Best-effort cleanup of old private file after DB commit
+    try:
+        storage_root = _storage_root()
+        old_path = (storage_root / existing["storage_path"]).resolve()
+        if str(old_path).startswith(str(storage_root)) and old_path.is_file():
+            old_path.unlink()
+    except OSError:
+        logger.warning("Could not remove replaced private document file for doc_id=%s", doc_id)
+
+    evaluate_and_activate_hospital(hospital_id)
+
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, hospital_id, document_type, original_filename, mime_type,
+                   file_size_bytes, uploaded_by, created_at, updated_at
+            FROM hospital_documents
+            WHERE id = %s AND hospital_id = %s
+            """,
+            (int(doc_id), int(hospital_id)),
+        )
+        return cur.fetchone()
+
+
 def get_hospital_document_file(hospital_id, doc_id):
     """Fetch private document metadata and verify safe disk path strictly inside hospital_id."""
     with db_cursor() as cur:
@@ -660,10 +826,12 @@ def list_hospitals_for_platform(status=None, search=None):
             f"""
             SELECT h.id, h.official_name, h.official_email, h.contact_number,
                    h.verification_status, h.is_active, h.rejection_reason,
-                   h.reviewed_at, h.created_at,
-                   hp.hospital_type, hp.city, hp.state, hp.registration_number, hp.submitted_at,
+                   h.reviewed_at, h.onboarding_completed_at, h.created_at,
+                   hp.hospital_type, hp.city, hp.state, hp.registration_number,
+                   hp.documents_not_applicable, hp.submitted_at,
                    (SELECT COUNT(*) FROM hospital_documents d WHERE d.hospital_id = h.id) AS document_count,
-                   (SELECT COUNT(*) FROM admins a WHERE a.hospital_id = h.id) AS staff_count
+                   (SELECT COUNT(*) FROM admins a WHERE a.hospital_id = h.id) AS staff_count,
+                   (SELECT COUNT(*) FROM admins a WHERE a.hospital_id = h.id AND a.email_verified = TRUE) AS verified_admin_count
             FROM hospitals h
             LEFT JOIN hospital_profiles hp ON hp.hospital_id = h.id
             {where_sql}

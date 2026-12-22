@@ -118,11 +118,18 @@ export const api = {
   getMyHospital: () => request('/api/hospitals/me'),
   saveHospitalProfile: (payload) =>
     request('/api/hospitals/profile', { method: 'PUT', body: JSON.stringify(payload) }),
+  getHospitalDocuments: () => request('/api/hospitals/documents'),
   uploadHospitalDocument: (documentType, file) => {
     const fd = new FormData();
     fd.append('document_type', documentType);
     fd.append('file', file);
     return request('/api/hospitals/documents', { method: 'POST', body: fd });
+  },
+  replaceHospitalDocument: (docId, documentType, file) => {
+    const fd = new FormData();
+    if (documentType) fd.append('document_type', documentType);
+    fd.append('file', file);
+    return request(`/api/hospitals/documents/${docId}`, { method: 'PUT', body: fd });
   },
   downloadOwnDocument: (docId) =>
     request(`/api/hospitals/documents/${docId}/download`, { rawResponse: true }),

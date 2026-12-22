@@ -34,6 +34,7 @@ export default function HospitalOnboardingView({
   const [form, setForm] = useState({});
   const [docType, setDocType] = useState('registration_certificate');
   const [docFile, setDocFile] = useState(null);
+  const [replacingDocId, setReplacingDocId] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(emailNotice);
@@ -73,6 +74,7 @@ export default function HospitalOnboardingView({
         representative_email: p.representative_email || '',
         representative_phone: p.representative_phone || '',
         representative_authorized: Boolean(p.representative_authorized),
+        documents_not_applicable: Boolean(p.documents_not_applicable),
       });
     } catch (err) {
       setError(err.message);
@@ -124,6 +126,52 @@ export default function HospitalOnboardingView({
       setDocFile(null);
       setNotice('Document uploaded securely to private storage for record-keeping.');
       await loadHospital();
+      if (onRefreshUser) {
+        await onRefreshUser();
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleReplaceDoc(doc, file) {
+    if (!file) return;
+    setError('');
+    setNotice('');
+    setReplacingDocId(doc.id);
+    try {
+      await api.replaceHospitalDocument(doc.id, doc.document_type, file);
+      setNotice(`Document "${doc.original_filename}" replaced securely in private storage.`);
+      await loadHospital();
+      if (onRefreshUser) {
+        await onRefreshUser();
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setReplacingDocId(null);
+    }
+  }
+
+  async function handleToggleDocsNotApplicable(checked) {
+    setError('');
+    setNotice('');
+    setLoading(true);
+    try {
+      const res = await api.saveHospitalProfile({
+        ...form,
+        documents_not_applicable: checked,
+        submit_for_review: false,
+      });
+      setHospital(res.hospital);
+      setForm((prev) => ({ ...prev, documents_not_applicable: checked }));
+      setNotice(
+        checked
+          ? 'Marked registration documents as not applicable for this facility.'
+          : 'Registration documents marked as applicable.'
+      );
       if (onRefreshUser) {
         await onRefreshUser();
       }
@@ -194,8 +242,85 @@ export default function HospitalOnboardingView({
   );
   const emailDone = Boolean(admin?.email_verified || onboarding.email_verified);
   const profileDone = Boolean(onboarding.profile_completed);
-  const docsDone = Boolean(onboarding.documents_uploaded || (hospital.documents || []).length > 0);
+  const repDone = Boolean(onboarding.representative_completed);
+  const docsUploaded = Boolean(onboarding.documents_uploaded || (hospital.documents || []).length > 0);
+  const docsNotApplicable = Boolean(onboarding.documents_not_applicable || hospital.profile?.documents_not_applicable);
+  const docsDone = Boolean(onboarding.documents_completed || docsUploaded || docsNotApplicable);
   const workspaceActive = Boolean(!isRestricted && emailDone);
+  const allStepsComplete = Boolean(emailDone && profileDone && repDone && docsDone && !isRestricted);
+
+  const checklistItems = [
+    {
+      key: 'email_verification',
+      title: 'Email Verification',
+      done: emailDone,
+      statusText: emailDone ? 'Verified' : 'Pending',
+      desc: emailDone
+        ? 'Account email verified for secure access.'
+        : 'Verify your registered email address to unlock your workspace.',
+      action: !emailDone
+        ? localEmailPreviewEnabled && onOpenEmailPreview
+          ? { label: 'Open Local Email Preview', onClick: onOpenEmailPreview }
+          : { label: 'Resend Verification Email', onClick: handleResendVerification }
+        : null,
+    },
+    {
+      key: 'hospital_profile',
+      title: 'Hospital Profile',
+      done: profileDone,
+      statusText: profileDone ? 'Completed' : 'Incomplete',
+      desc: profileDone
+        ? 'Hospital name, type, contact details, and address saved.'
+        : 'Add hospital type, official address, city, and state.',
+      action: !profileDone
+        ? { label: 'Complete Profile', onClick: () => setSection('profile') }
+        : { label: 'Edit Profile', onClick: () => setSection('profile'), secondary: true },
+    },
+    {
+      key: 'authorized_representative',
+      title: 'Authorized Representative',
+      done: repDone,
+      statusText: repDone ? 'Completed' : 'Incomplete',
+      desc: repDone
+        ? 'Representative name, designation, email, and contact saved.'
+        : 'Provide representative designation, email, and contact number.',
+      action: !repDone
+        ? { label: 'Update Representative', onClick: () => setSection('profile') }
+        : null,
+    },
+    {
+      key: 'registration_documents',
+      title: 'Registration Documents',
+      done: docsDone,
+      statusText: docsUploaded
+        ? `Uploaded (${(hospital.documents || []).length})`
+        : docsNotApplicable
+        ? 'Not Applicable'
+        : 'Pending Upload',
+      desc: docsUploaded
+        ? 'Stored privately for record-keeping (not government-verified).'
+        : docsNotApplicable
+        ? 'Marked as not applicable for this facility.'
+        : 'Upload registration/licence documents if applicable, or mark not applicable.',
+      action: !docsDone
+        ? { label: 'Upload Documents', onClick: () => setSection('documents') }
+        : { label: 'Manage Documents', onClick: () => setSection('documents'), secondary: true },
+    },
+    {
+      key: 'workspace_activation',
+      title: 'Workspace Activation',
+      done: workspaceActive,
+      statusText: isRestricted ? 'Suspended' : workspaceActive ? 'Active' : 'Waiting for Email',
+      desc: isRestricted
+        ? 'Restricted due to a platform safety suspension.'
+        : workspaceActive
+        ? 'Self-service workspace active automatically — no manual approval required.'
+        : 'Activates automatically once your email address is verified.',
+      action: workspaceActive && onEnterDashboard
+        ? { label: 'Go to Hospital Dashboard', onClick: onEnterDashboard }
+        : null,
+    },
+  ];
 
   const stMeta = isRestricted
     ? STATUS_META[hospital.verification_status] || STATUS_META.suspended
@@ -278,7 +403,12 @@ export default function HospitalOnboardingView({
         <div className="grid-sidebar-split">
           <section className="card">
             <div className="card-header" style={{ marginBottom: 14 }}>
-              <h3 className="card-title">Hospital Setup</h3>
+              <div>
+                <h3 className="card-title">Hospital Setup Checklist</h3>
+                <p className="card-desc">
+                  Self-service setup — no manual Platform Admin approval required.
+                </p>
+              </div>
               <span className={stMeta.badge}>{stMeta.label}</span>
             </div>
 
@@ -290,18 +420,33 @@ export default function HospitalOnboardingView({
                   {hospital.rejection_reason || 'This hospital account is currently suspended. Contact Platform Admin for assistance.'}
                 </div>
               </div>
-            ) : workspaceActive ? (
+            ) : allStepsComplete ? (
               <div className="alert alert-success" style={{ marginBottom: 16, flexDirection: 'column', alignItems: 'flex-start', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                   <IconCheckCircle size={18} />
                   <span>
-                    Your hospital workspace is ready. You can now manage patients, create message
+                    Your hospital workspace is ready! You can now manage patients, create message
                     templates, organize WhatsApp campaigns and monitor communication performance.
                   </span>
                 </div>
                 {onEnterDashboard && (
                   <button type="button" className="btn btn-primary btn-sm" onClick={onEnterDashboard}>
-                    Enter Hospital Dashboard
+                    Go to Hospital Dashboard
+                  </button>
+                )}
+              </div>
+            ) : workspaceActive ? (
+              <div className="alert alert-info" style={{ marginBottom: 16, flexDirection: 'column', alignItems: 'flex-start', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                  <IconCheckCircle size={16} />
+                  <span>
+                    Your workspace is active and ready to use. Complete the remaining setup item(s)
+                    below to finish your hospital profile record.
+                  </span>
+                </div>
+                {onEnterDashboard && (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={onEnterDashboard}>
+                    Go to Hospital Dashboard
                   </button>
                 )}
               </div>
@@ -309,43 +454,73 @@ export default function HospitalOnboardingView({
               <div className="alert alert-warning" style={{ marginBottom: 16 }}>
                 <IconShield size={16} />
                 <span>
-                  Verify your email address to activate your hospital workspace. No manual Platform
-                  Admin approval is required.
+                  Verify your email address to activate your hospital workspace automatically.
                 </span>
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
-              <div className="card-subtle" style={{ padding: '12px 14px' }}>
-                <div className="muted" style={{ fontSize: 12 }}>Email Verification</div>
-                <div style={{ fontWeight: 600, marginTop: 4, color: emailDone ? 'var(--sage)' : 'var(--ochre)' }}>
-                  {emailDone ? 'Verified' : 'Pending'}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {checklistItems.map((item) => (
+                <div
+                  key={item.key}
+                  className="card-subtle"
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 12,
+                    padding: '12px 14px',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flex: '1 1 240px' }}>
+                    <span
+                      style={{
+                        width: 22,
+                        height: 22,
+                        borderRadius: '50%',
+                        background: item.done ? '#E7EFE9' : '#F7F0E1',
+                        color: item.done ? '#3F6A58' : '#8C6223',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        flexShrink: 0,
+                        marginTop: 1,
+                      }}
+                    >
+                      {item.done ? '✓' : '○'}
+                    </span>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: 13.5 }}>{item.title}</strong>
+                        <span className={item.done ? 'badge badge-sage' : 'badge badge-ochre'}>
+                          {item.statusText}
+                        </span>
+                      </div>
+                      <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{item.desc}</div>
+                    </div>
+                  </div>
+                  {item.action && (
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${item.action.secondary ? 'btn-secondary' : 'btn-primary'}`}
+                      onClick={item.action.onClick}
+                    >
+                      {item.action.label}
+                    </button>
+                  )}
                 </div>
-              </div>
-              <div className="card-subtle" style={{ padding: '12px 14px' }}>
-                <div className="muted" style={{ fontSize: 12 }}>Hospital Profile</div>
-                <div style={{ fontWeight: 600, marginTop: 4, color: profileDone ? 'var(--sage)' : 'var(--ochre)' }}>
-                  {profileDone ? 'Completed' : 'Incomplete'}
-                </div>
-              </div>
-              <div className="card-subtle" style={{ padding: '12px 14px' }}>
-                <div className="muted" style={{ fontSize: 12 }}>Registration Documents</div>
-                <div style={{ fontWeight: 600, marginTop: 4, color: docsDone ? 'var(--sage)' : 'var(--text-secondary)' }}>
-                  {docsDone ? `Uploaded (${(hospital.documents || []).length})` : 'Not uploaded yet'}
-                </div>
-              </div>
-              <div className="card-subtle" style={{ padding: '12px 14px' }}>
-                <div className="muted" style={{ fontSize: 12 }}>Workspace Status</div>
-                <div style={{ fontWeight: 600, marginTop: 4, color: workspaceActive ? 'var(--sage)' : isRestricted ? 'var(--terracotta)' : 'var(--ochre)' }}>
-                  {isRestricted ? 'Suspended' : workspaceActive ? 'Active' : 'Verify Email'}
-                </div>
-              </div>
+              ))}
             </div>
 
-            <p className="muted" style={{ marginTop: 14, marginBottom: 0, fontSize: 12.5, lineHeight: 1.55 }}>
-              Registration documents are stored privately for hospital record-keeping and
-              transparency. Uploading a document does not imply government verification or legal
-              certification.
+            <p className="muted" style={{ marginTop: 14, marginBottom: 0, fontSize: 12, lineHeight: 1.55 }}>
+              Registration documents are stored privately for record-keeping and transparency.
+              Uploading documents does not imply government verification or legal certification.
+              {hospital.profile?.updated_at && (
+                <> · Profile last updated: <span className="tabular">{String(hospital.profile.updated_at)}</span></>
+              )}
             </p>
           </section>
 
@@ -472,6 +647,15 @@ export default function HospitalOnboardingView({
                   Upload Document
                 </button>
               </form>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginTop: 12, fontSize: 12.5, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.documents_not_applicable)}
+                  disabled={loading}
+                  onChange={(e) => handleToggleDocsNotApplicable(e.target.checked)}
+                />
+                <span>Registration/licence documents are not applicable to our facility.</span>
+              </label>
             </section>
           )}
 
@@ -505,9 +689,25 @@ export default function HospitalOnboardingView({
                         <td className="muted tabular">{String(doc.created_at)}</td>
                         <td>
                           {isHospitalAdmin ? (
-                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleDownload(doc)}>
-                              Download
-                            </button>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                              <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleDownload(doc)}>
+                                Download
+                              </button>
+                              <label className="btn btn-ghost btn-sm" style={{ cursor: replacingDocId === doc.id ? 'wait' : 'pointer', margin: 0 }}>
+                                {replacingDocId === doc.id ? 'Replacing…' : 'Replace'}
+                                <input
+                                  type="file"
+                                  accept=".pdf,.jpg,.jpeg,.png"
+                                  style={{ display: 'none' }}
+                                  disabled={replacingDocId === doc.id}
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) handleReplaceDoc(doc, file);
+                                    e.target.value = '';
+                                  }}
+                                />
+                              </label>
+                            </div>
                           ) : (
                             <span className="muted">Restricted</span>
                           )}

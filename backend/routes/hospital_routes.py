@@ -6,7 +6,9 @@ from services.errors import APIError
 from services.hospital_service import (
     get_hospital_detail,
     get_hospital_document_file,
+    list_hospital_documents,
     register_hospital,
+    replace_hospital_document,
     save_hospital_document,
     update_hospital_profile,
 )
@@ -62,6 +64,13 @@ def save_my_hospital_profile():
     return jsonify({"message": "Hospital profile saved.", "hospital": hospital}), 200
 
 
+@hospital_bp.route("/documents", methods=["GET"])
+@require_hospital_access(allow_unverified=True)
+def get_own_documents():
+    """List uploaded private document metadata strictly belonging to the caller's hospital."""
+    return jsonify({"documents": list_hospital_documents(g.hospital_id)}), 200
+
+
 @hospital_bp.route("/documents", methods=["POST"])
 @require_hospital_access(roles=["admin"], allow_unverified=True)
 def upload_document():
@@ -82,9 +91,37 @@ def upload_document():
         "hospital.document_uploaded",
         resource_type="hospital_document",
         resource_id=doc["id"],
+        hospital_id=g.hospital_id,
         details={"hospital_id": g.hospital_id, "document_type": doc["document_type"]},
     )
     return jsonify({"message": "Document uploaded securely.", "document": doc}), 201
+
+
+@hospital_bp.route("/documents/<int:doc_id>", methods=["PUT"])
+@require_hospital_access(roles=["admin"], allow_unverified=True)
+def replace_document(doc_id):
+    """Replace an existing private hospital document belonging strictly to the caller's hospital."""
+    uploaded = request.files.get("file")
+    if not uploaded or not uploaded.filename:
+        raise APIError("Please attach a replacement file in the 'file' field.", 400)
+    doc_type = request.form.get("document_type") or None
+    doc = replace_hospital_document(
+        hospital_id=g.hospital_id,
+        doc_id=doc_id,
+        uploaded_by=g.current_admin["id"],
+        raw_filename=uploaded.filename,
+        file_bytes=uploaded.read(),
+        document_type=doc_type,
+    )
+    log_admin_action(
+        g.current_admin["id"],
+        "hospital.document_replaced",
+        resource_type="hospital_document",
+        resource_id=doc["id"],
+        hospital_id=g.hospital_id,
+        details={"hospital_id": g.hospital_id, "document_type": doc["document_type"]},
+    )
+    return jsonify({"message": "Document replaced securely.", "document": doc}), 200
 
 
 @hospital_bp.route("/documents/<int:doc_id>/download", methods=["GET"])
