@@ -25,6 +25,7 @@ export default function HospitalOnboardingView({
   emailNotice = '',
   localEmailPreviewEnabled = false,
   onOpenEmailPreview,
+  onRefreshUser,
 }) {
   const [section, setSection] = useState(initialSection);
   const [hospital, setHospital] = useState(null);
@@ -147,8 +148,20 @@ export default function HospitalOnboardingView({
     try {
       const res = await api.resendVerification();
       setNotice(res.message);
+      if (onRefreshUser) {
+        await onRefreshUser();
+      }
     } catch (err) {
       setError(err.message);
+    }
+  }
+
+  async function handleRefreshStatus() {
+    setError('');
+    setNotice('');
+    await loadHospital();
+    if (onRefreshUser) {
+      await onRefreshUser();
     }
   }
 
@@ -173,7 +186,12 @@ export default function HospitalOnboardingView({
           <h2>{hospital.official_name}</h2>
           <p>Hospital onboarding, profile details, verification documents, and approval status.</p>
         </div>
-        <span className={stMeta.badge}>{stMeta.label}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={handleRefreshStatus}>
+            Refresh Status
+          </button>
+          <span className={stMeta.badge}>{stMeta.label}</span>
+        </div>
       </div>
 
       {!admin?.email_verified && (

@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { BrandLogo, IconAlert, IconCheckCircle } from './Icons';
 
-export default function TokenActionView({ mode, token, onDone }) {
+export default function TokenActionView({
+  mode,
+  token,
+  isAuthenticated = false,
+  onVerified,
+  onDone,
+}) {
   const [status, setStatus] = useState(mode === 'verify-email' ? 'loading' : 'form');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -25,6 +31,7 @@ export default function TokenActionView({ mode, token, onDone }) {
       .then((res) => {
         setStatus('success');
         setMessage(res.message || 'Email verified successfully.');
+        if (onVerified) onVerified();
       })
       .catch((err) => {
         setStatus('error');
@@ -134,7 +141,9 @@ export default function TokenActionView({ mode, token, onDone }) {
 
         <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border-subtle)', textAlign: 'center' }}>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onDone}>
-            Continue to Sign In
+            {mode === 'verify-email' && isAuthenticated
+              ? 'Continue to Workspace'
+              : 'Continue to Sign In'}
           </button>
         </div>
       </div>

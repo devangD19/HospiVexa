@@ -238,6 +238,19 @@ export default function App() {
     setSessionNotice(typeof notice === 'string' ? notice : '');
   }
 
+  async function refreshAdmin(redirectTab = false) {
+    if (!getStoredToken()) return;
+    try {
+      const me = await api.getMe();
+      setAdmin(me.admin);
+      if (redirectTab) {
+        setActiveTab(getInitialTab(me.admin));
+      }
+    } catch {
+      // Leave unauthorizedHandler to clear session if 401
+    }
+  }
+
   function handleSelectTab(tabId) {
     setActiveTab(tabId);
     setSidebarOpen(false);
@@ -255,12 +268,22 @@ export default function App() {
   }
 
   if (tokenRoute) {
+    const hasSession = Boolean(getStoredToken());
     return (
       <TokenActionView
         mode={tokenRoute.mode}
         token={tokenRoute.token}
-        onDone={() => {
+        isAuthenticated={hasSession}
+        onVerified={() => {
+          if (tokenRoute.mode === 'verify-email') {
+            refreshAdmin(false);
+          }
+        }}
+        onDone={async () => {
           window.history.replaceState({}, '', '/');
+          if (getStoredToken()) {
+            await refreshAdmin(true);
+          }
           setTokenRoute(null);
         }}
       />
@@ -484,6 +507,7 @@ export default function App() {
               emailNotice={onboardingNotice}
               localEmailPreviewEnabled={platformInfo.local_email_preview_enabled}
               onOpenEmailPreview={() => setEmailPreviewOpen(true)}
+              onRefreshUser={() => refreshAdmin(true)}
               initialSection={
                 activeTab === 'onboarding_profile'
                   ? 'profile'
