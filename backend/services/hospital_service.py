@@ -111,6 +111,22 @@ def register_hospital(data, ip_address=None):
     if len(email) > 190:
         raise APIError("Email address must not exceed 190 characters.", 400)
     mobile_number = normalize_phone_number(str(data.get("mobile_number") or ""))
+
+    # Optional extended Hospital Information & Representative fields (reuses hospital_profiles)
+    hospital_type = str(data.get("hospital_type") or "").strip()[:100] or None
+    registration_number = str(data.get("registration_number") or "").strip()[:120] or None
+    registered_address = str(data.get("address") or data.get("registered_address") or "").strip()[:500] or None
+    city = str(data.get("city") or "").strip()[:100] or None
+    state = str(data.get("state") or "").strip()[:100] or None
+    pin_code = str(data.get("pin_code") or "").strip()[:15] or None
+    representative_designation = str(data.get("representative_designation") or "").strip()[:100] or None
+    raw_rep_email = str(data.get("representative_email") or "").strip()
+    representative_email = validate_email(raw_rep_email) if raw_rep_email else email
+    if len(representative_email) > 190:
+        raise APIError("Representative email address must not exceed 190 characters.", 400)
+    raw_rep_phone = str(data.get("representative_phone") or "").strip()
+    representative_phone = normalize_phone_number(raw_rep_phone) if raw_rep_phone else mobile_number
+
     password = data.get("password") if isinstance(data.get("password"), str) else ""
     confirm_password = data.get("confirm_password") if isinstance(data.get("confirm_password"), str) else ""
     if password != confirm_password:
@@ -146,10 +162,27 @@ def register_hospital(data, ip_address=None):
 
             cur.execute(
                 """
-                INSERT INTO hospital_profiles (hospital_id, representative_name, representative_email, representative_phone)
-                VALUES (%s, %s, %s, %s)
+                INSERT INTO hospital_profiles (
+                    hospital_id, hospital_type, registration_number,
+                    registered_address, city, state, pin_code,
+                    representative_name, representative_designation,
+                    representative_email, representative_phone
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
-                (hospital_id, representative_name, email, mobile_number),
+                (
+                    hospital_id,
+                    hospital_type,
+                    registration_number,
+                    registered_address,
+                    city,
+                    state,
+                    pin_code,
+                    representative_name,
+                    representative_designation,
+                    representative_email,
+                    representative_phone,
+                ),
             )
 
             cur.execute(

@@ -139,13 +139,21 @@ class Config:
     # Optional SMTP Email Delivery (used for email verification & password resets)
     SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
     SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
-    SMTP_USER = os.getenv("SMTP_USER", "").strip()
+    SMTP_USERNAME = (os.getenv("SMTP_USERNAME") or os.getenv("SMTP_USER") or "").strip()
+    # Backward-compatible alias for older .env files and services
+    SMTP_USER = SMTP_USERNAME
     SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "").strip()
     SMTP_FROM_EMAIL = os.getenv("SMTP_FROM_EMAIL", "").strip()
     SMTP_USE_TLS = os.getenv("SMTP_USE_TLS", "true").strip().lower() == "true"
     APP_BASE_URL = os.getenv("APP_BASE_URL", "http://localhost:5173").rstrip("/")
     EMAIL_VERIFICATION_TTL_HOURS = int(os.getenv("EMAIL_VERIFICATION_TTL_HOURS", "24"))
     PASSWORD_RESET_TTL_MINUTES = int(os.getenv("PASSWORD_RESET_TTL_MINUTES", "30"))
+    PASSWORD_RESET_OTP_TTL_MINUTES = int(os.getenv("PASSWORD_RESET_OTP_TTL_MINUTES", "5"))
+    PASSWORD_RESET_OTP_MAX_ATTEMPTS = int(os.getenv("PASSWORD_RESET_OTP_MAX_ATTEMPTS", "5"))
+    PASSWORD_RESET_OTP_RESEND_COOLDOWN_SECONDS = int(
+        os.getenv("PASSWORD_RESET_OTP_RESEND_COOLDOWN_SECONDS", "60")
+    )
+    JWT_REMEMBER_ME_HOURS = int(os.getenv("JWT_REMEMBER_ME_HOURS", "168"))  # 7 days
     LOCAL_EMAIL_PREVIEW = (
         os.getenv(
             "LOCAL_EMAIL_PREVIEW",
@@ -175,6 +183,11 @@ class Config:
         if "LOCAL_EMAIL_PREVIEW" in cfg:
             return bool(cfg["LOCAL_EMAIL_PREVIEW"])
         return bool(cls.LOCAL_EMAIL_PREVIEW)
+
+    @classmethod
+    def is_local_otp_enabled(cls, app_config=None):
+        """Local demo OTP capture is strictly disabled in production and when SMTP is configured."""
+        return cls.is_local_email_preview_enabled(app_config)
 
     @classmethod
     def get_app_env(cls, app_config=None):

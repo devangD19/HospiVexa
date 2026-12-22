@@ -30,9 +30,12 @@ from services.hospital_service import validate_password_strength
 from services.rate_limiter import get_client_ip, rate_limit
 from services.token_service import (
     consume_email_verification_token,
+    consume_password_reset_otp_token,
     consume_password_reset_token,
     create_email_verification_token,
+    create_password_reset_otp,
     create_password_reset_token,
+    verify_password_reset_otp,
 )
 from services.validation import validate_email, validate_required_fields
 
@@ -69,8 +72,19 @@ def auth_status():
     return jsonify({
         "initialized": row["admin_count"] > 0,
         "password_reset_available": email_ready or preview_ready,
+        "otp_reset_available": email_ready or preview_ready,
         "email_configured": email_ready,
         "local_email_preview_enabled": preview_ready,
+        "local_otp_enabled": preview_ready,
+        "otp_ttl_minutes": int(
+            current_app.config.get("PASSWORD_RESET_OTP_TTL_MINUTES", Config.PASSWORD_RESET_OTP_TTL_MINUTES)
+        ),
+        "otp_resend_cooldown_seconds": int(
+            current_app.config.get(
+                "PASSWORD_RESET_OTP_RESEND_COOLDOWN_SECONDS",
+                Config.PASSWORD_RESET_OTP_RESEND_COOLDOWN_SECONDS,
+            )
+        ),
         "multi_hospital_isolation": True,
         "roles": [
             {"value": code, "label": label}
@@ -230,6 +244,207 @@ def purge_dev_email_previews():
     _require_local_email_preview()
     removed = clear_local_email_previews()
     return jsonify({"message": f"Cleared {removed} preview message(s).", "removed": removed}), 200
+
+
+@auth_bp.route("/forgot-password/request-otp", methods=["POST"])
+@rate_limit(
+    "auth_forgot_password_otp",
+    Config.REGISTER_RATE_LIMIT_MAX,
+    Config.REGISTER_RATE_LIMIT_WINDOW_SECONDS,
+)
+def request_password_reset_otp():
+    """Step 1 & Resend: Issue a single-use 6-digit OTP without enumerating emails."""
+    data = request.get_json(silent=True)
+    validate_required_fields(data, ["email"])
+    email = validate_email(data["email"])
+
+    email_ready = is_email_configured()
+    preview_ready = is_local_email_preview_enabled()
+    is_prod = Config.is_production(current_app.config)
+
+    if not email_ready and (is_prod or not preview_ready):
+        log_admin_action(None, "auth.password_reset_otp_unavailable", resource_type="auth")
+        raise APIError(
+            "Password recovery is unavailable because email delivery (SMTP) is not configured "
+            "on this server. No OTP has been sent. Please contact your Platform Admin or Hospital Admin.",
+            503,
+            {"reason": "email_infrastructure_unavailable"},
+        )
+
+    cooldown_seconds = int(
+        current_app.config.get(
+            "PASSWORD_RESET_OTP_RESEND_COOLDOWN_SECONDS",
+            Config.PASSWORD_RESET_OTP_RESEND_COOLDOWN_SECONDS,
+        )
+    )
+    ttl_minutes = int(
+        current_app.config.get(
+            "PASSWORD_RESET_OTP_TTL_MINUTES",
+            Config.PASSWORD_RESET_OTP_TTL_MINUTES,
+        )
+    )
+
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT id, hospital_id, full_name, email, is_active FROM admins WHERE email = %s",
+            (email,),
+        )
+        user = cur.fetchone()
+
+    if user and user["is_active"]:
+        otp_result = create_password_reset_otp(user["id"])
+        if otp_result.get("created"):
+            raw_otp = otp_result["otp"]
+            expires_str = otp_result["expires_at"].strftime("%Y-%m-%d %H:%M UTC")
+            send_email(
+                to_email=user["email"],
+                subject="Your Hospivexa password reset OTP",
+                body_text=(
+                    f"Hello {user['full_name']},\n\n"
+                    f"Your 6-digit password reset OTP is: {raw_otp}\n\n"
+                    f"This code expires in {otp_result['ttl_minutes']} minutes ({expires_str}) "
+                    f"and can only be used once (max {otp_result['max_attempts']} attempts).\n\n"
+                    "If you did not request this password reset, you can safely ignore this message."
+                ),
+                category="password_reset_otp",
+                metadata=(
+                    {"demo_otp": raw_otp, "expires_at": otp_result["expires_at"].isoformat()}
+                    if (preview_ready and not email_ready and not is_prod)
+                    else None
+                ),
+            )
+            log_admin_action(
+                user["id"],
+                "auth.password_reset_otp_requested",
+                resource_type="admin",
+                resource_id=user["id"],
+                hospital_id=user.get("hospital_id"),
+                details={"mode": "smtp" if email_ready else "local_demo_otp"},
+            )
+        else:
+            log_admin_action(
+                user["id"],
+                "auth.password_reset_otp_cooldown",
+                resource_type="admin",
+                resource_id=user["id"],
+                hospital_id=user.get("hospital_id"),
+                details={"retry_after_seconds": otp_result.get("retry_after_seconds")},
+            )
+
+    if email_ready:
+        return jsonify({
+            "message": "If an active account matches that email, a 6-digit OTP has been sent.",
+            "email_sent": True,
+            "email_captured_locally": False,
+            "mode": "smtp",
+            "expires_in_seconds": ttl_minutes * 60,
+            "resend_cooldown_seconds": cooldown_seconds,
+        }), 200
+
+    # Strictly never expose the OTP directly in any API response; dev/demo inspects Local Email Preview.
+    return jsonify({
+        "message": (
+            "LOCAL DEMO OTP: SMTP is not configured, so no real email was sent. "
+            "If an active account matches that email, a 6-digit LOCAL DEMO OTP was captured "
+            "in the Local Email Preview mailbox."
+        ),
+        "email_sent": False,
+        "email_captured_locally": True,
+        "mode": "local_email_preview",
+        "expires_in_seconds": ttl_minutes * 60,
+        "resend_cooldown_seconds": cooldown_seconds,
+    }), 200
+
+
+@auth_bp.route("/forgot-password/verify-otp", methods=["POST"])
+@rate_limit("auth_verify_otp", 20, 600)
+def verify_reset_otp():
+    """Step 2: Verify the 6-digit OTP and issue a short-lived single-use reset token."""
+    data = request.get_json(silent=True)
+    validate_required_fields(data, ["email", "otp"])
+    email = validate_email(data["email"])
+    otp = str(data.get("otp") or "").strip()
+
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT id, hospital_id, is_active FROM admins WHERE email = %s",
+            (email,),
+        )
+        user = cur.fetchone()
+
+    if not user or not user["is_active"]:
+        raise APIError("Invalid or expired OTP. Please check the code or request a new one.", 400)
+
+    result = verify_password_reset_otp(user["id"], otp)
+    if not result.get("valid"):
+        reason = result.get("reason")
+        log_admin_action(
+            user["id"],
+            "auth.password_reset_otp_failed",
+            resource_type="admin",
+            resource_id=user["id"],
+            hospital_id=user.get("hospital_id"),
+            details={"reason": reason},
+        )
+        if reason == "expired":
+            raise APIError("This OTP has expired. Please request a new OTP.", 400, {"reason": "expired"})
+        if reason == "reused":
+            raise APIError("This OTP has already been used or invalidated. Please request a new OTP.", 400, {"reason": "reused"})
+        if reason == "max_attempts":
+            raise APIError(
+                "Maximum verification attempts reached. This OTP has been invalidated; please request a new OTP.",
+                429,
+                {"reason": "max_attempts", "attempts_remaining": 0},
+            )
+        if reason == "invalid_format":
+            raise APIError("Please enter a valid 6-digit numeric OTP.", 400, {"reason": "invalid_format"})
+        remaining = result.get("attempts_remaining")
+        details = {"reason": "invalid"}
+        if remaining is not None:
+            details["attempts_remaining"] = remaining
+            msg = f"Invalid OTP. {remaining} attempt(s) remaining."
+        else:
+            msg = "Invalid OTP. Please check the code and try again."
+        raise APIError(msg, 400, details)
+
+    log_admin_action(
+        user["id"],
+        "auth.password_reset_otp_verified",
+        resource_type="admin",
+        resource_id=user["id"],
+        hospital_id=user.get("hospital_id"),
+    )
+    return jsonify({
+        "message": "OTP verified successfully. Please set your new password.",
+        "reset_token": result["reset_token"],
+    }), 200
+
+
+@auth_bp.route("/forgot-password/reset-password", methods=["POST"])
+@rate_limit("auth_reset_password_otp", 10, 600)
+def reset_password_with_otp():
+    """Step 3: Reset password using verified OTP reset token and revoke all existing sessions."""
+    data = request.get_json(silent=True)
+    validate_required_fields(data, ["reset_token", "new_password"])
+    if "confirm_password" in data and data.get("new_password") != data.get("confirm_password"):
+        raise APIError("New password and confirm password do not match.", 400)
+    validate_password_strength(data["new_password"])
+    new_hash = hash_password(data["new_password"])
+
+    user_id = consume_password_reset_otp_token(data["reset_token"], new_hash)
+    if not user_id:
+        raise APIError("Password reset session is invalid or has expired. Please restart recovery.", 400)
+
+    log_admin_action(
+        user_id,
+        "auth.password_reset_completed",
+        resource_type="admin",
+        resource_id=user_id,
+        details={"method": "otp", "sessions_revoked": True},
+    )
+    return jsonify({
+        "message": "Password reset successfully. All previous sessions have been revoked; please sign in."
+    }), 200
 
 
 @auth_bp.route("/reset-password", methods=["POST"])
@@ -431,20 +646,35 @@ def login():
         raise APIError("This account is deactivated.", 403)
 
     admin = load_admin_with_hospital(auth_row["id"])
-    token = create_access_token(admin)
+    remember_me = bool(data.get("remember_me", False))
+    token = create_access_token(admin, remember_me=remember_me)
+    status_notice = None
+    if admin["role"] != "super_admin":
+        h_status = admin.get("hospital_verification_status")
+        if not admin.get("email_verified"):
+            status_notice = "Your email address is not verified yet. Verify your email to unlock workspace access after approval."
+        elif h_status == "suspended" or admin.get("hospital_is_active") is False:
+            status_notice = "Your hospital workspace is currently suspended. Contact Platform Admin for assistance."
+        elif h_status and h_status != "verified":
+            status_notice = f"Your hospital application is currently '{h_status.replace('_', ' ')}'. Full workspace access opens after Platform Admin approval."
     log_admin_action(
         admin["id"],
         "auth.login_success",
         resource_type="admin",
         resource_id=admin["id"],
-        details={"hospital_id": admin.get("hospital_id")},
+        hospital_id=admin.get("hospital_id"),
+        details={"hospital_id": admin.get("hospital_id"), "remember_me": remember_me},
     )
-    return jsonify({
+    payload = {
         "message": "Login successful.",
         "access_token": token,
         "token_type": "Bearer",
+        "remember_me": remember_me,
         "admin": serialize_admin(admin),
-    }), 200
+    }
+    if status_notice:
+        payload["status_notice"] = status_notice
+    return jsonify(payload), 200
 
 
 @auth_bp.route("/logout", methods=["POST"])

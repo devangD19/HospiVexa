@@ -50,7 +50,11 @@ def _get_jwt_secret():
     return Config.JWT_SECRET_KEY
 
 
-def _get_jwt_expiration_hours():
+def _get_jwt_expiration_hours(remember_me=False):
+    if remember_me:
+        if has_app_context():
+            return int(current_app.config.get("JWT_REMEMBER_ME_HOURS", Config.JWT_REMEMBER_ME_HOURS))
+        return Config.JWT_REMEMBER_ME_HOURS
     if has_app_context():
         return int(current_app.config.get("JWT_EXPIRATION_HOURS", Config.JWT_EXPIRATION_HOURS))
     return Config.JWT_EXPIRATION_HOURS
@@ -62,7 +66,7 @@ def hash_password(password):
         raise APIError("Password must be at least 8 characters long.", 400)
     if len(password) > 128:
         raise APIError("Password must not exceed 128 characters.", 400)
-    return generate_password_hash(password)
+    return generate_password_hash(password, method="scrypt")
 
 
 def verify_password(password, password_hash):
@@ -72,10 +76,10 @@ def verify_password(password, password_hash):
     return check_password_hash(password_hash, password)
 
 
-def create_access_token(admin):
+def create_access_token(admin, remember_me=False):
     """Create a signed JWT token with unique jti, hospital_id, and token_version."""
     now = datetime.now(timezone.utc)
-    exp = now + timedelta(hours=_get_jwt_expiration_hours())
+    exp = now + timedelta(hours=_get_jwt_expiration_hours(remember_me=bool(remember_me)))
     payload = {
         "jti": uuid.uuid4().hex,
         "sub": str(admin["id"]),
@@ -83,6 +87,7 @@ def create_access_token(admin):
         "role": admin["role"],
         "hid": admin.get("hospital_id"),
         "tv": int(admin.get("token_version") or 1),
+        "rm": bool(remember_me),
         "iat": now,
         "exp": exp,
     }

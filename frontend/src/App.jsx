@@ -215,8 +215,8 @@ export default function App() {
       .catch(() => setWaConfigured(false));
   }, [admin]);
 
-  function handleAuthenticated(token, adminUser, emailNotice = '') {
-    setStoredToken(token);
+  function handleAuthenticated(token, adminUser, emailNotice = '', rememberMe = true) {
+    setStoredToken(token, rememberMe);
     setAdmin(adminUser);
     setInitialized(true);
     setSessionNotice('');

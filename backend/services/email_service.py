@@ -57,7 +57,7 @@ def _prune_old_previews(mailbox_dir):
             pass
 
 
-def _capture_local_preview(to_email, subject, body_text, category="general"):
+def _capture_local_preview(to_email, subject, body_text, category="general", metadata=None):
     """Persist a captured email locally for dev/demo inspection without logging secrets/tokens."""
     if not is_local_email_preview_enabled():
         return None
@@ -80,6 +80,12 @@ def _capture_local_preview(to_email, subject, body_text, category="general"):
         "delivered": False,
         "notice": "LOCAL EMAIL PREVIEW — Not delivered over SMTP.",
     }
+    if isinstance(metadata, dict):
+        if metadata.get("demo_otp"):
+            record["demo_otp"] = str(metadata["demo_otp"])
+            record["notice"] = "LOCAL DEMO OTP — Not delivered over SMTP. Disabled in production."
+        if metadata.get("expires_at"):
+            record["expires_at"] = str(metadata["expires_at"])
     target = (mailbox_dir / f"{preview_id}.json").resolve()
     target.write_text(json.dumps(record, indent=2), encoding="utf-8")
     _prune_old_previews(mailbox_dir)
@@ -141,14 +147,20 @@ def clear_local_email_previews():
     return removed
 
 
-def send_email(to_email, subject, body_text, category="general"):
+def send_email(to_email, subject, body_text, category="general", metadata=None):
     """Send via SMTP when configured, or capture locally in dev/demo preview mode.
 
     Never claims `sent=True` when only captured locally.
     """
     if not is_email_configured():
         if is_local_email_preview_enabled():
-            record = _capture_local_preview(to_email, subject, body_text, category=category)
+            record = _capture_local_preview(
+                to_email,
+                subject,
+                body_text,
+                category=category,
+                metadata=metadata,
+            )
             if record:
                 return {
                     "sent": False,
@@ -166,7 +178,7 @@ def send_email(to_email, subject, body_text, category="general"):
 
     host = str(_cfg("SMTP_HOST")).strip()
     port = int(_cfg("SMTP_PORT", 587))
-    user = str(_cfg("SMTP_USER", "")).strip()
+    user = str(_cfg("SMTP_USERNAME", "") or _cfg("SMTP_USER", "")).strip()
     password = str(_cfg("SMTP_PASSWORD", ""))
     sender = str(_cfg("SMTP_FROM_EMAIL")).strip()
     use_tls = bool(_cfg("SMTP_USE_TLS", True))

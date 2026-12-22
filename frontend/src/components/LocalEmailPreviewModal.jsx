@@ -43,14 +43,14 @@ export default function LocalEmailPreviewModal({ onClose }) {
     }
   }
 
-  async function handleCopy(item) {
-    if (!item.action_url) return;
+  async function handleCopyText(id, value) {
+    if (!value) return;
     try {
-      await navigator.clipboard.writeText(item.action_url);
-      setCopiedId(item.id);
+      await navigator.clipboard.writeText(value);
+      setCopiedId(id);
       setTimeout(() => setCopiedId(''), 1800);
     } catch {
-      setError('Could not copy automatically. Select the link text manually.');
+      setError('Could not copy automatically. Select the text manually.');
     }
   }
 
@@ -196,6 +196,38 @@ export default function LocalEmailPreviewModal({ onClose }) {
                   {item.body_text}
                 </pre>
 
+                {item.demo_otp && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      padding: '10px 12px',
+                      margin: '8px 0',
+                      background: '#F7F0E1',
+                      border: '1px solid #E2CFA8',
+                      borderRadius: 6,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 600, color: '#6C4A22', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                        LOCAL DEMO OTP (Dev / Demo Only)
+                      </div>
+                      <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: '0.2em', color: '#292D2A', fontFamily: 'var(--font-mono)' }}>
+                        {item.demo_otp}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleCopyText(`otp-${item.id}`, item.demo_otp)}
+                    >
+                      {copiedId === `otp-${item.id}` ? 'Copied!' : 'Copy OTP'}
+                    </button>
+                  </div>
+                )}
+
                 {item.action_url && (
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
                     <button
@@ -208,7 +240,7 @@ export default function LocalEmailPreviewModal({ onClose }) {
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      onClick={() => handleCopy(item)}
+                      onClick={() => handleCopyText(item.id, item.action_url)}
                     >
                       {copiedId === item.id ? 'Copied!' : 'Copy Link'}
                     </button>

@@ -8,14 +8,21 @@ export function setUnauthorizedHandler(fn) {
 }
 
 export function getStoredToken() {
-  return localStorage.getItem(TOKEN_KEY) || '';
+  return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || '';
 }
 
-export function setStoredToken(token) {
+export function setStoredToken(token, rememberMe = true) {
   if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
+    if (rememberMe) {
+      sessionStorage.removeItem(TOKEN_KEY);
+      localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+      sessionStorage.setItem(TOKEN_KEY, token);
+    }
   } else {
     localStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
   }
 }
 
@@ -77,6 +84,21 @@ export const api = {
   login: (payload) => request('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
   forgotPassword: (email) =>
     request('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
+  requestPasswordResetOtp: (email) =>
+    request('/api/auth/forgot-password/request-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  verifyPasswordResetOtp: (email, otp) =>
+    request('/api/auth/forgot-password/verify-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email, otp }),
+    }),
+  resetPasswordWithOtp: (payload) =>
+    request('/api/auth/forgot-password/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   resetPassword: (payload) =>
     request('/api/auth/reset-password', { method: 'POST', body: JSON.stringify(payload) }),
   getDevEmailPreviews: () => request('/api/auth/dev/email-previews'),

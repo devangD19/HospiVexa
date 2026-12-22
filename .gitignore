@@ -42,6 +42,10 @@ npm-debug.log*
 *.sqlite*
 backend/private_storage/
 private_storage/
+backend/hospital_documents/
+hospital_documents/
+backend/local_mailbox/
+local_mailbox/
 
 # IDE / OS
 .vscode/

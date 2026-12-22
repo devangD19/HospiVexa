@@ -2,7 +2,17 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import ForgotPasswordView from './ForgotPasswordView';
 import HospitalRegisterView from './HospitalRegisterView';
-import { BrandLogo, IconAlert, IconFileText, IconSend, IconShield } from './Icons';
+import {
+  BrandLogo,
+  IconAlert,
+  IconEye,
+  IconEyeOff,
+  IconFileText,
+  IconSend,
+  IconShield,
+} from './Icons';
+
+const EMAIL_PATTERN = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 
 export default function LoginView({
   initialized,
@@ -16,19 +26,41 @@ export default function LoginView({
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
+
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !EMAIL_PATTERN.test(normalizedEmail)) {
+      setError('Please enter a valid work email address.');
+      return;
+    }
+    if (!password || (mode === 'register' && password.length < 8)) {
+      setError(
+        mode === 'register'
+          ? 'Password must be at least 8 characters long.'
+          : 'Please enter your password.'
+      );
+      return;
+    }
+
     setLoading(true);
     try {
       const data =
         mode === 'register'
-          ? await api.register({ full_name: fullName, email, password })
-          : await api.login({ email, password });
-      onAuthenticated(data.access_token, data.admin);
+          ? await api.register({ full_name: fullName.trim(), email: normalizedEmail, password })
+          : await api.login({ email: normalizedEmail, password, remember_me: rememberMe });
+      onAuthenticated(
+        data.access_token,
+        data.admin,
+        data.status_notice || '',
+        mode === 'register' ? true : rememberMe
+      );
     } catch (err) {
       setError(err.message);
     } finally {
@@ -41,10 +73,10 @@ export default function LoginView({
       <aside className="auth-aside" aria-label="Platform overview">
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-            <BrandLogo size={32} />
+            <BrandLogo size={34} />
             <div>
-              <div className="brand-wordmark" style={{ fontSize: 17 }}>Hospivexa</div>
-              <div className="brand-tagline">Hospital Communication Platform</div>
+              <div className="brand-wordmark" style={{ fontSize: 18 }}>Hospivexa</div>
+              <div className="brand-tagline">Connecting Hospitals, Caring for Patients.</div>
             </div>
           </div>
 
@@ -75,7 +107,7 @@ export default function LoginView({
               <IconSend size={17} />
               <div>
                 <strong>Role-Based Hospital Access</strong>
-                Dedicated permissions for Platform Admin, Hospital Admin, Campaign Manager, and Viewer / Staff.
+                Dedicated permissions for Platform Admin, Hospital Admin, Campaign Manager, and Hospital Staff.
               </div>
             </div>
           </div>
@@ -110,7 +142,10 @@ export default function LoginView({
       </aside>
 
       <main className="auth-main">
-        <div className="auth-card" style={{ maxWidth: mode === 'hospital_register' ? 520 : 410 }}>
+        <div
+          className="auth-card"
+          style={{ maxWidth: mode === 'hospital_register' ? 620 : 420, width: '100%' }}
+        >
           {mode === 'forgot' ? (
             <ForgotPasswordView
               initialEmail={email}
@@ -118,12 +153,15 @@ export default function LoginView({
               onOpenEmailPreview={onOpenEmailPreview}
               onBack={() => {
                 setError('');
+                setPassword('');
                 setMode('login');
               }}
             />
           ) : mode === 'hospital_register' ? (
             <HospitalRegisterView
-              onRegistered={(token, user, emailNotice) => onAuthenticated(token, user, emailNotice)}
+              localEmailPreviewEnabled={localEmailPreviewEnabled}
+              onOpenEmailPreview={onOpenEmailPreview}
+              onRegistered={(token, user, emailNotice) => onAuthenticated(token, user, emailNotice, false)}
               onBackToLogin={() => {
                 setError('');
                 setMode('login');
@@ -133,11 +171,15 @@ export default function LoginView({
           ) : (
             <>
               <div style={{ marginBottom: 20 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 10 }}>
+                  <BrandLogo size={26} />
+                  <span style={{ fontWeight: 700, fontSize: 15, color: '#292D2A' }}>Hospivexa</span>
+                </div>
                 <h1>{mode === 'register' ? 'Initial Platform Admin Setup' : 'Sign in to Hospivexa'}</h1>
                 <p className="muted" style={{ margin: 0 }}>
                   {mode === 'register'
                     ? 'No administrator exists yet. Create the primary Platform Admin account to initialize Hospivexa.'
-                    : 'Access your hospital communication workspace using your registered account.'}
+                    : 'Connecting Hospitals, Caring for Patients.'}
                 </p>
               </div>
 
@@ -149,13 +191,13 @@ export default function LoginView({
               )}
 
               {error && (
-                <div className="alert alert-error" style={{ marginBottom: 16 }}>
+                <div className="alert alert-error" role="alert" style={{ marginBottom: 16 }}>
                   <IconAlert size={16} />
                   <span>{error}</span>
                 </div>
               )}
 
-              <form onSubmit={handleSubmit}>
+              <form onSubmit={handleSubmit} noValidate>
                 {mode === 'register' && (
                   <div className="field">
                     <label htmlFor="fullName">Full Name</label>
@@ -188,24 +230,71 @@ export default function LoginView({
 
                 <div className="field">
                   <label htmlFor="password">Password</label>
-                  <input
-                    id="password"
-                    className="input"
-                    type="password"
-                    required
-                    minLength={8}
-                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Minimum 8 characters"
-                  />
+                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                    <input
+                      id="password"
+                      className="input"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={mode === 'register' ? 8 : undefined}
+                      autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={mode === 'register' ? 'Minimum 8 characters' : 'Enter your password'}
+                      style={{ paddingRight: 40, width: '100%' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                      style={{
+                        position: 'absolute',
+                        right: 8,
+                        background: 'transparent',
+                        border: 'none',
+                        padding: 4,
+                        cursor: 'pointer',
+                        color: 'var(--text-muted)',
+                        display: 'flex',
+                        alignItems: 'center',
+                      }}
+                    >
+                      {showPassword ? <IconEyeOff size={16} /> : <IconEye size={16} />}
+                    </button>
+                  </div>
                 </div>
 
                 {mode === 'login' && (
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -4, marginBottom: 14 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 12,
+                      marginTop: -2,
+                      marginBottom: 14,
+                    }}
+                  >
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 7,
+                        fontSize: 12.5,
+                        color: 'var(--text-secondary)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => setRememberMe(e.target.checked)}
+                      />
+                      <span>Remember me</span>
+                    </label>
                     <button
                       type="button"
-                      className="btn-ghost"
                       style={{
                         padding: '2px 4px',
                         fontSize: 12.5,
@@ -234,7 +323,9 @@ export default function LoginView({
                   style={{ width: '100%', marginTop: mode === 'login' ? 2 : 8, padding: '10px 16px' }}
                 >
                   {loading
-                    ? 'Signing in…'
+                    ? mode === 'register'
+                      ? 'Creating account…'
+                      : 'Signing in…'
                     : mode === 'register'
                     ? 'Create Platform Admin Account'
                     : 'Sign In'}
