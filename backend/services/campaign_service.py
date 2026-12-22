@@ -115,6 +115,11 @@ def select_audience(hospital_id, patient_ids=None, segment_id=None, target_depar
 
 
 def _validate_template_approved(template):
+    if template.get("is_archived"):
+        raise APIError(
+            f"Archived template '{template.get('name')}' cannot be used in campaigns. Restore it first.",
+            400,
+        )
     if template.get("approval_status") != "APPROVED":
         raise APIError(
             f"Only APPROVED WhatsApp templates can be used in campaigns "

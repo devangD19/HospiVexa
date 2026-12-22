@@ -549,8 +549,8 @@ def sync_templates_from_meta(hospital_id, admin_id):
                 INSERT INTO whatsapp_templates
                     (hospital_id, name, category, language_code, header_text, body_text, footer_text,
                      variable_count, header_variable_count, body_variable_count,
-                     meta_template_id, approval_status, created_by)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     meta_template_id, template_origin, approval_status, created_by)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'meta_synced', %s, %s)
                 ON DUPLICATE KEY UPDATE
                     category = VALUES(category),
                     header_text = VALUES(header_text),
@@ -560,6 +560,7 @@ def sync_templates_from_meta(hospital_id, admin_id):
                     header_variable_count = VALUES(header_variable_count),
                     body_variable_count = VALUES(body_variable_count),
                     meta_template_id = VALUES(meta_template_id),
+                    template_origin = 'meta_synced',
                     approval_status = VALUES(approval_status)
                 """,
                 (
@@ -574,13 +575,97 @@ def sync_templates_from_meta(hospital_id, admin_id):
                     header_var_count,
                     body_var_count,
                     meta_id,
-                    status if status in {"APPROVED", "PENDING", "REJECTED", "DRAFT"} else "PENDING",
+                    status if status in {"APPROVED", "PENDING", "SUBMITTED", "REJECTED", "PAUSED", "DISABLED", "DRAFT"} else "PENDING",
                     admin_id,
                 ),
             )
             synced_count += 1
 
     return {"synced_count": synced_count}
+
+
+def submit_template_to_meta(hospital_id, template_id):
+    """Submit a local hospital template to Meta Graph API for approval.
+
+    Never fabricates submission or approval in demo/unconfigured mode.
+    """
+    from services.template_service import get_template_by_id
+
+    if _is_simulated_mode():
+        raise APIError(
+            "Submitting templates to Meta is disabled in DEMO simulated mode. "
+            "No request was sent to Meta and template status was not changed.",
+            400,
+        )
+
+    creds = get_decrypted_hospital_credentials(hospital_id)
+    if not creds["waba_id"] or not creds["access_token"]:
+        raise APIError(
+            "Configure your hospital's WhatsApp Business Account ID and Access Token before submitting templates to Meta.",
+            400,
+        )
+
+    tpl = get_template_by_id(hospital_id, template_id)
+    components = []
+    if tpl.get("header_text"):
+        components.append({"type": "HEADER", "format": "TEXT", "text": tpl["header_text"]})
+    components.append({"type": "BODY", "text": tpl["body_text"]})
+    if tpl.get("footer_text"):
+        components.append({"type": "FOOTER", "text": tpl["footer_text"]})
+    if tpl.get("buttons"):
+        meta_buttons = []
+        for b in tpl["buttons"]:
+            b_type = b.get("type")
+            if b_type == "URL":
+                meta_buttons.append({"type": "URL", "text": b["text"], "url": b["url"]})
+            elif b_type == "PHONE_NUMBER":
+                meta_buttons.append({"type": "PHONE_NUMBER", "text": b["text"], "phone_number": b["phone_number"]})
+            else:
+                meta_buttons.append({"type": "QUICK_REPLY", "text": b["text"]})
+        components.append({"type": "BUTTONS", "buttons": meta_buttons})
+
+    url = f"https://graph.facebook.com/{creds['api_version']}/{creds['waba_id']}/message_templates"
+    headers = {
+        "Authorization": f"Bearer {creds['access_token']}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "name": tpl["name"],
+        "language": tpl["language_code"],
+        "category": tpl["category"],
+        "components": components,
+    }
+    try:
+        response = requests.post(
+            url,
+            headers=headers,
+            json=payload,
+            timeout=int(_cfg("WHATSAPP_API_TIMEOUT_SECONDS", 15)),
+        )
+        data = response.json() if response.content else {}
+    except requests.RequestException as exc:
+        raise APIError(f"Failed to contact Meta Graph API: {exc}", 502) from exc
+
+    if response.status_code not in {200, 201}:
+        err_msg = data.get("error", {}).get("message") or f"Meta API returned HTTP {response.status_code}"
+        raise APIError(f"Meta template submission failed: {err_msg}", 502)
+
+    meta_id = str(data.get("id") or "") or None
+    meta_status = str(data.get("status") or "SUBMITTED").strip().upper()
+    if meta_status not in {"SUBMITTED", "PENDING", "APPROVED", "REJECTED", "PAUSED", "DISABLED"}:
+        meta_status = "SUBMITTED"
+
+    with db_cursor(commit=True) as cur:
+        cur.execute(
+            """
+            UPDATE whatsapp_templates
+            SET meta_template_id = COALESCE(%s, meta_template_id),
+                approval_status = %s
+            WHERE id = %s AND hospital_id = %s
+            """,
+            (meta_id, meta_status, template_id, hospital_id),
+        )
+    return get_template_by_id(hospital_id, template_id)
 
 
 def verify_webhook_signature(raw_body, signature_header, app_secret=None):

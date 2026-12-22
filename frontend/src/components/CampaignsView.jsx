@@ -253,7 +253,9 @@ export default function CampaignsView({ admin }) {
                   <label>WhatsApp Template *</label>
                   <select className="select" value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
                     {templates.map((t) => (
-                      <option key={t.id} value={t.id}>{t.name} ({t.language_code} · {t.approval_status})</option>
+                      <option key={t.id} value={t.id} disabled={t.approval_status !== 'APPROVED' || t.is_archived}>
+                        {t.name} ({t.use_case_category || t.category} · {t.language_code} · {t.approval_status === 'DRAFT' ? 'LOCAL DRAFT' : t.approval_status})
+                      </option>
                     ))}
                   </select>
                 </div>

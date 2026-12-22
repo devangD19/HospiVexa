@@ -198,6 +198,7 @@ export const api = {
     request(`/api/segments/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteSegment: (id) => request(`/api/segments/${id}`, { method: 'DELETE' }),
 
+  getTemplateCategories: () => request('/api/templates/categories'),
   getTemplates: (params = {}) => {
     const query = new URLSearchParams(
       Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)
@@ -208,11 +209,53 @@ export const api = {
     request('/api/templates', { method: 'POST', body: JSON.stringify(payload) }),
   updateTemplate: (id, payload) =>
     request(`/api/templates/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  duplicateTemplate: (id) =>
+    request(`/api/templates/${id}/duplicate`, { method: 'POST' }),
+  archiveTemplate: (id) =>
+    request(`/api/templates/${id}/archive`, { method: 'POST' }),
+  restoreTemplate: (id) =>
+    request(`/api/templates/${id}/restore`, { method: 'POST' }),
+  submitTemplateToMeta: (id) =>
+    request(`/api/templates/${id}/submit-to-meta`, { method: 'POST' }),
   deleteTemplate: (id) => request(`/api/templates/${id}`, { method: 'DELETE' }),
   previewTemplate: (id, variables) =>
     request(`/api/templates/${id}/preview`, {
       method: 'POST',
       body: JSON.stringify({ variables }),
+    }),
+
+  // Central Platform Template Library (Platform Admin)
+  getPlatformTemplateLibrary: (params = {}) => {
+    const query = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+    ).toString();
+    return request(`/api/platform/template-library${query ? `?${query}` : ''}`);
+  },
+  createPlatformTemplate: (payload) =>
+    request('/api/platform/template-library', { method: 'POST', body: JSON.stringify(payload) }),
+  updatePlatformTemplate: (id, payload) =>
+    request(`/api/platform/template-library/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  publishPlatformTemplate: (id, isPublished) =>
+    request(`/api/platform/template-library/${id}/publish`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_published: isPublished }),
+    }),
+  archivePlatformTemplate: (id) =>
+    request(`/api/platform/template-library/${id}/archive`, { method: 'POST' }),
+  restorePlatformTemplate: (id) =>
+    request(`/api/platform/template-library/${id}/restore`, { method: 'POST' }),
+
+  // Hospital Template Library Browse & Copy
+  getSharedTemplateLibrary: (params = {}) => {
+    const query = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+    ).toString();
+    return request(`/api/template-library${query ? `?${query}` : ''}`);
+  },
+  copySharedTemplate: (id, customName = '') =>
+    request(`/api/template-library/${id}/copy`, {
+      method: 'POST',
+      body: JSON.stringify(customName ? { name: customName } : {}),
     }),
 
   getWhatsappStatus: () => request('/api/whatsapp/status'),
