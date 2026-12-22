@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
-import { BrandLogo, IconAlert, IconShield } from './Icons';
+import { BrandIdentity, IconAlert, IconShield } from './Icons';
 
 export default function LegalPageView({ documentType, onBack, standalone = false }) {
   const [doc, setDoc] = useState(null);
@@ -19,9 +19,7 @@ export default function LegalPageView({ documentType, onBack, standalone = false
     <div style={{ maxWidth: 820, margin: standalone ? '0 auto' : 0, width: '100%' }}>
       {standalone && (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <BrandLogo size={32} variant="horizontal" />
-          </div>
+          <BrandIdentity markSize={36} nameSize={19} gap={10} />
           {onBack && (
             <button type="button" className="btn btn-secondary btn-sm" onClick={onBack}>
               Back

@@ -1,53 +1,113 @@
 /**
- * Minimal, flat monochrome icons (1.5px stroke) and the official HospiVexa logo.
- * No gradients, glows, or decorative embellishments.
+ * Minimal, flat monochrome icons (1.5px stroke) and the official HospiVexa brand components.
+ * Logo mark and product name are strictly separated UI elements.
  */
 
 import { useState } from 'react';
 
-const LOGO_ASSETS = {
-  mark: '/assets/hospivexa-mark.png',
-  horizontal: '/assets/hospivexa-logo-horizontal.png',
-  light: '/assets/hospivexa-logo-light.png',
-  vertical: '/assets/hospivexa-logo-vertical.png',
-};
+const MARK_ASSET = '/assets/hospivexa-mark.png';
 
-export function BrandLogo({ size = 30, variant = 'mark', alt = 'HospiVexa', className = '' }) {
+export function BrandMark({ size = 40, alt = 'HospiVexa logo', className = '' }) {
   const [failed, setFailed] = useState(false);
-  const src = LOGO_ASSETS[variant] || LOGO_ASSETS.mark;
 
   if (failed) {
     return (
       <span
-        className={`brand-wordmark ${className}`}
-        style={{ fontSize: Math.max(13, Math.round(size * 0.55)), fontWeight: 700, color: variant === 'light' ? '#F7F6F2' : '#292D2A' }}
+        className={className}
+        aria-label={alt}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: 6,
+          background: '#3F6A58',
+          color: '#F7F6F2',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontWeight: 700,
+          fontSize: Math.max(12, Math.round(size * 0.45)),
+          flexShrink: 0,
+        }}
       >
-        HospiVexa
+        H
       </span>
     );
   }
 
-  const isHorizontal = variant === 'horizontal' || variant === 'light';
-  const isVertical = variant === 'vertical';
-
   return (
     <img
-      src={src}
+      src={MARK_ASSET}
       alt={alt}
       className={`brand-logo-img ${className}`}
       onError={() => setFailed(true)}
       style={{
+        width: size,
         height: size,
-        width: isHorizontal || isVertical ? 'auto' : size,
-        maxWidth: '100%',
         objectFit: 'contain',
         display: 'block',
-        borderRadius: variant === 'mark' ? 6 : 4,
+        borderRadius: 6,
         flexShrink: 0,
       }}
     />
   );
 }
+
+export function BrandName({ size = 20, color = '#292D2A', className = '' }) {
+  return (
+    <span
+      className={`brand-wordmark ${className}`}
+      style={{
+        fontSize: size,
+        fontWeight: 700,
+        color,
+        letterSpacing: '-0.02em',
+        lineHeight: 1.15,
+      }}
+    >
+      HospiVexa
+    </span>
+  );
+}
+
+export function BrandIdentity({
+  markSize = 40,
+  nameSize = 20,
+  gap = 11,
+  subtitle = '',
+  tone = 'dark',
+  className = '',
+}) {
+  const nameColor = tone === 'light' ? '#F7F6F2' : '#292D2A';
+  const subColor = tone === 'light' ? '#C9C5BB' : undefined;
+
+  return (
+    <div
+      className={className}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap,
+        minWidth: 0,
+      }}
+    >
+      <BrandMark size={markSize} />
+      <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <BrandName size={nameSize} color={nameColor} />
+        {subtitle && (
+          <div
+            className="brand-tagline"
+            style={subColor ? { color: subColor } : undefined}
+          >
+            {subtitle}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Backward-compatible alias strictly rendering the standalone mark
+export const BrandLogo = BrandMark;
 
 const iconProps = (size) => ({
   width: size,

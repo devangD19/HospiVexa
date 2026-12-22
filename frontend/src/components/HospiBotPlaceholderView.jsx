@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { renderSafeLines } from './HospiBotWidget';
-import { IconAlert, IconBook, IconCheckCircle, IconMessageCircle, IconSend, IconShield } from './Icons';
+import { BrandMark, IconAlert, IconBook, IconCheckCircle, IconMessageCircle, IconSend, IconShield } from './Icons';
 
 export default function HospiBotPlaceholderView() {
   const [status, setStatus] = useState(null);
@@ -93,9 +93,12 @@ export default function HospiBotPlaceholderView() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div className="page-intro">
-        <div>
-          <h2>HospiBot</h2>
-          <p>RAG-backed operational assistant grounded in authorized metrics and HospiVexa documentation.</p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+          <BrandMark size={38} alt="HospiBot mark" />
+          <div>
+            <h2>HospiBot</h2>
+            <p>HospiVexa operational assistant grounded in authorized metrics and documentation.</p>
+          </div>
         </div>
         <span className={`badge ${status?.provider_status?.available ? 'badge-sage' : 'badge-ochre'}`}>
           {status?.provider_status?.label || 'Loading…'}

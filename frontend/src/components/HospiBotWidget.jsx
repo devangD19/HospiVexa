@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import {
-  BrandLogo,
+  BrandMark,
   IconAlert,
   IconMessageCircle,
   IconSend,
@@ -142,13 +142,13 @@ export default function HospiBotWidget() {
               gap: 8,
             }}
           >
-            <div>
-              <div style={{ fontWeight: 600, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 7 }}>
-                <BrandLogo size={20} variant="mark" />
-                HospiVexa · HospiBot
-              </div>
-              <div style={{ fontSize: 11, color: '#C9C5BB' }}>
-                {status?.provider_status?.label || 'Operational RAG assistant (read-only)'}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+              <BrandMark size={30} alt="HospiBot mark" />
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 14, lineHeight: 1.2 }}>HospiBot</div>
+                <div style={{ fontSize: 11, color: '#C9C5BB' }}>
+                  HospiVexa · {status?.provider_status?.label || 'Operational assistant'}
+                </div>
               </div>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>

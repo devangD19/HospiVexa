@@ -1241,6 +1241,16 @@ textarea:focus-visible {
   user-select: none;
 }
 
+.mobile-only-brand {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .mobile-only-brand {
+    display: block;
+  }
+}
+
 .table-wrap {
   -webkit-overflow-scrolling: touch;
 }

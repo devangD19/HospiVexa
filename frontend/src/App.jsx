@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { api, getStoredToken, setStoredToken, setUnauthorizedHandler } from './api/client';
 import {
-  BrandLogo,
+  BrandIdentity,
   IconBook,
   IconChart,
   IconDashboard,
@@ -292,9 +292,8 @@ export default function App() {
   if (booting) {
     return (
       <div className="auth-main" style={{ minHeight: '100vh' }}>
-        <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '18px 24px' }} role="status" aria-live="polite">
-          <BrandLogo size={32} variant="mark" />
-          <span className="muted" style={{ fontSize: 13.5 }}>Loading HospiVexa workspace…</span>
+        <div className="card" style={{ padding: '20px 26px' }} role="status" aria-live="polite">
+          <BrandIdentity markSize={40} nameSize={20} gap={11} subtitle="Loading workspace…" />
         </div>
       </div>
     );
@@ -381,11 +380,13 @@ export default function App() {
       />
 
       <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Primary navigation">
-        <div className="sidebar-brand" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
-          <BrandLogo size={32} variant="horizontal" />
-          <div className="brand-tagline" style={{ paddingLeft: 2 }}>
-            {platformUser ? 'Platform Administration' : admin.hospital_name || 'Hospital Workspace'}
-          </div>
+        <div className="sidebar-brand">
+          <BrandIdentity
+            markSize={40}
+            nameSize={20}
+            gap={11}
+            subtitle={platformUser ? 'Platform Administration' : admin.hospital_name || 'Hospital Workspace'}
+          />
         </div>
 
         <nav>

@@ -3,7 +3,7 @@ import { api } from '../api/client';
 import ForgotPasswordView from './ForgotPasswordView';
 import HospitalRegisterView from './HospitalRegisterView';
 import {
-  BrandLogo,
+  BrandIdentity,
   IconAlert,
   IconEye,
   IconEyeOff,
@@ -72,10 +72,12 @@ export default function LoginView({
     <div className="auth-shell">
       <aside className="auth-aside" aria-label="Platform overview">
         <div>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
-            <BrandLogo size={38} variant="horizontal" />
-            <div className="brand-tagline">Connecting Hospitals, Caring for Patients.</div>
-          </div>
+          <BrandIdentity
+            markSize={42}
+            nameSize={22}
+            gap={12}
+            subtitle="Connecting Hospitals, Caring for Patients."
+          />
 
           <h2 className="auth-aside-title">
             Clear, dependable patient communication for hospital teams.
@@ -168,13 +170,13 @@ export default function LoginView({
           ) : (
             <>
               <div style={{ marginBottom: 20 }}>
-                <div style={{ marginBottom: 14 }}>
-                  <BrandLogo size={36} variant="horizontal" />
+                <div className="mobile-only-brand" style={{ marginBottom: 14 }}>
+                  <BrandIdentity markSize={38} nameSize={20} gap={11} />
                 </div>
-                <h1>{mode === 'register' ? 'Initial Platform Admin Setup' : 'Sign in to HospiVexa'}</h1>
+                <h1>{mode === 'register' ? 'Initial Platform Admin Setup' : 'Sign in'}</h1>
                 <p className="muted" style={{ margin: 0 }}>
                   {mode === 'register'
-                    ? 'No administrator exists yet. Create the primary Platform Admin account to initialize HospiVexa.'
+                    ? 'No administrator exists yet. Create the primary Platform Admin account to get started.'
                     : 'Connecting Hospitals, Caring for Patients.'}
                 </p>
               </div>

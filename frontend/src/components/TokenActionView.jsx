@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
-import { BrandLogo, IconAlert, IconCheckCircle } from './Icons';
+import { BrandIdentity, IconAlert, IconCheckCircle } from './Icons';
 
 export default function TokenActionView({
   mode,
@@ -66,7 +66,7 @@ export default function TokenActionView({
     <div className="auth-main" style={{ minHeight: '100vh', background: 'var(--bg-page)' }}>
       <div className="auth-card" style={{ maxWidth: 430 }}>
         <div style={{ marginBottom: 18 }}>
-          <BrandLogo size={34} variant="horizontal" />
+          <BrandIdentity markSize={38} nameSize={20} gap={11} />
         </div>
 
         {mode === 'verify-email' ? (

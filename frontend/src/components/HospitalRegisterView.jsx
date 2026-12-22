@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { api } from '../api/client';
 import {
-  BrandLogo,
+  BrandIdentity,
   IconAlert,
   IconCheckCircle,
   IconEye,
@@ -211,8 +211,8 @@ export default function HospitalRegisterView({
   return (
     <div>
       <div style={{ marginBottom: 16 }}>
-        <div style={{ marginBottom: 10 }}>
-          <BrandLogo size={32} variant="horizontal" />
+        <div className="mobile-only-brand" style={{ marginBottom: 12 }}>
+          <BrandIdentity markSize={38} nameSize={20} gap={11} />
         </div>
         <h1>Register your hospital</h1>
         <p className="muted" style={{ margin: 0 }}>
