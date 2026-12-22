@@ -18,8 +18,9 @@ export function isVerifiedHospitalUser(user) {
     user &&
       user.hospital_id &&
       user.email_verified &&
-      user.hospital_verification_status === 'verified' &&
-      user.hospital_is_active !== false
+      user.hospital_is_active !== false &&
+      user.hospital_verification_status !== 'suspended' &&
+      user.hospital_verification_status !== 'rejected'
   );
 }
 

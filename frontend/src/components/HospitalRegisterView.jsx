@@ -146,22 +146,22 @@ export default function HospitalRegisterView({
             <IconCheckCircle size={20} />
           </span>
           <div>
-            <h1 style={{ margin: 0, fontSize: 20 }}>Registration Submitted</h1>
+            <h1 style={{ margin: 0, fontSize: 20 }}>Registration Complete</h1>
             <p className="muted" style={{ margin: 0 }}>
-              {successData.hospital?.official_name} is now in <strong>PENDING</strong> status.
+              {successData.hospital?.official_name} workspace has been created.
             </p>
           </div>
         </div>
 
         <div className="card-subtle" style={{ padding: '14px 16px', fontSize: 13 }}>
           <strong style={{ display: 'block', marginBottom: 8, color: '#292D2A' }}>
-            What happens next
+            Quick Setup Steps
           </strong>
           <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, color: 'var(--text-secondary)' }}>
             <li><strong>Registration received:</strong> Your hospital profile and initial Hospital Admin account have been created.</li>
-            <li><strong>Email verification required:</strong> Verify <code>{successData.admin?.email}</code> using the single-use verification link.</li>
-            <li><strong>Platform Admin review:</strong> Uploading details or documents does not auto-approve your hospital. A Platform Admin manually reviews every application.</li>
-            <li><strong>Workspace activation:</strong> Patient, template, and campaign tools unlock only after email verification and hospital approval.</li>
+            <li><strong>Verify your email:</strong> Confirm <code>{successData.admin?.email}</code> using the single-use verification link.</li>
+            <li><strong>Complete hospital setup:</strong> Finish your profile details and upload applicable registration documents for private record-keeping.</li>
+            <li><strong>Start immediately:</strong> Your workspace activates automatically with no manual Platform Admin approval required.</li>
           </ol>
         </div>
 
@@ -212,7 +212,7 @@ export default function HospitalRegisterView({
       <div style={{ marginBottom: 16 }}>
         <h1>Register your hospital</h1>
         <p className="muted" style={{ margin: 0 }}>
-          Submit your hospital application for email verification and manual Platform Admin review.
+          Create your self-service hospital workspace. Verify your email and start engaging patients right away.
         </p>
       </div>
 

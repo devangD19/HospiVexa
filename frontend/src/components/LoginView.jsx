@@ -92,8 +92,8 @@ export default function LoginView({
             <div className="auth-pillar">
               <IconShield size={17} />
               <div>
-                <strong>Verified Multi-Hospital Workspaces</strong>
-                Each hospital completes profile review and document verification with isolated data access.
+                <strong>Self-Service Multi-Hospital Workspaces</strong>
+                Register, verify your email, complete your hospital profile, and work inside strictly isolated hospital workspaces.
               </div>
             </div>
             <div className="auth-pillar">

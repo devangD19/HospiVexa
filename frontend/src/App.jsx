@@ -39,7 +39,7 @@ function buildNavGroups(admin) {
       {
         label: 'Platform Governance',
         items: [
-          { id: 'platform_verification', label: 'Hospital Verification', subtitle: 'Review onboarding applications & documents', icon: IconShield },
+          { id: 'platform_verification', label: 'Registered Hospitals', subtitle: 'Monitor hospitals, documents & safety controls', icon: IconShield },
         ],
       },
       {
@@ -453,7 +453,11 @@ export default function App() {
             ) : !verifiedHospital ? (
               <span className="status-pill">
                 <span className="status-dot pending" />
-                {String(admin.hospital_verification_status || 'pending').replaceAll('_', ' ')}
+                {admin.hospital_verification_status === 'suspended' || admin.hospital_verification_status === 'rejected'
+                  ? admin.hospital_verification_status
+                  : !admin.email_verified
+                  ? 'Verify Email'
+                  : 'Setup Incomplete'}
               </span>
             ) : (
               <span className="status-pill" title="Meta WhatsApp Business Cloud API status">
@@ -508,6 +512,7 @@ export default function App() {
               localEmailPreviewEnabled={platformInfo.local_email_preview_enabled}
               onOpenEmailPreview={() => setEmailPreviewOpen(true)}
               onRefreshUser={() => refreshAdmin(true)}
+              onEnterDashboard={() => handleSelectTab('dashboard')}
               initialSection={
                 activeTab === 'onboarding_profile'
                   ? 'profile'

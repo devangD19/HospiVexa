@@ -158,7 +158,7 @@ class Phase1AuthTestCase(unittest.TestCase):
         ok = self._register_hospital()
         self.assertEqual(ok.status_code, 201, ok.get_json())
         data = ok.get_json()
-        self.assertEqual(data["hospital"]["verification_status"], "pending")
+        self.assertEqual(data["hospital"]["verification_status"], "active")
         self.assertFalse(data["admin"]["email_verified"])
         self.assertEqual(data["admin"]["role"], "admin")
         self.assertEqual(data["hospital"]["profile"]["hospital_type"], "Multispeciality Hospital")
@@ -243,15 +243,33 @@ class Phase1AuthTestCase(unittest.TestCase):
             )
             self.assertIsNone(cur.fetchone()["hospital_id"])
 
-        # Mark email verified, check pending hospital notice
+        # Mark email verified -> self-service login succeeds with NO pending-approval blocker!
         with db_cursor(commit=True) as cur:
             cur.execute("UPDATE admins SET email_verified = TRUE WHERE email = %s", ("alpha@hosp.local",))
-        login_still_pending = self.client.post(
+        login_verified = self.client.post(
             "/api/auth/login",
             json={"email": "alpha@hosp.local", "password": "Strong@Password1!"},
         )
-        self.assertEqual(login_still_pending.status_code, 200)
-        self.assertIn("pending", login_still_pending.get_json().get("status_notice", "").lower())
+        self.assertEqual(login_verified.status_code, 200)
+        self.assertIsNone(login_verified.get_json().get("status_notice"))
+        # Workspace routes immediately accessible without Platform Admin approval
+        v_tok = login_verified.get_json()["access_token"]
+        self.assertEqual(
+            self.client.get("/api/patients", headers={"Authorization": f"Bearer {v_tok}"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get("/api/templates", headers={"Authorization": f"Bearer {v_tok}"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get("/api/campaigns", headers={"Authorization": f"Bearer {v_tok}"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get("/api/analytics/overview", headers={"Authorization": f"Bearer {v_tok}"}).status_code,
+            200,
+        )
 
         # Suspend hospital -> login shows suspended notice and workspace remains 403
         self.assertEqual(

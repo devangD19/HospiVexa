@@ -3,10 +3,11 @@ import { api } from '../api/client';
 import { IconAlert, IconCheckCircle, IconShield } from './Icons';
 
 const STATUS_BADGE = {
+  active: 'badge badge-sage',
+  verified: 'badge badge-sage',
   pending: 'badge badge-ochre',
   under_review: 'badge badge-slate',
   additional_info_required: 'badge badge-ochre',
-  verified: 'badge badge-sage',
   rejected: 'badge badge-terracotta',
   suspended: 'badge badge-terracotta',
 };
@@ -96,17 +97,17 @@ export default function PlatformAdminView() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div className="page-intro">
         <div>
-          <h2>Hospital Verification</h2>
-          <p>Review hospital onboarding applications, verify submitted documents, and manage activation status.</p>
+          <h2>Registered Hospitals</h2>
+          <p>Monitor registered hospitals, inspect uploaded documents, and manage exceptional safety suspensions.</p>
         </div>
       </div>
 
       <div className="alert alert-info">
         <IconShield size={16} />
         <span>
-          <strong>Privacy Separation:</strong> Platform Admins manage hospital verification and
-          platform governance only. Direct access to hospital patient records and campaigns is
-          enforced off by the backend.
+          <strong>Self-Service Model &amp; Privacy Separation:</strong> Hospitals activate automatically
+          after email verification without manual Platform Admin approval. Direct access to hospital
+          patient records and WhatsApp credentials remains blocked by the backend.
         </span>
       </div>
 
@@ -123,8 +124,8 @@ export default function PlatformAdminView() {
           <div className="kpi-value">{(statusCounts.pending || 0) + (statusCounts.under_review || 0)}</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">Verified</div>
-          <div className="kpi-value">{statusCounts.verified || 0}</div>
+          <div className="kpi-label">Active Hospitals</div>
+          <div className="kpi-value">{(statusCounts.active || 0) + (statusCounts.verified || 0)}</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Info Needed / Suspended</div>
@@ -151,12 +152,11 @@ export default function PlatformAdminView() {
             />
             <select className="select" style={{ maxWidth: 220 }} value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
               <option value="">All Statuses</option>
+              <option value="active">Active</option>
+              <option value="verified">Legacy Verified</option>
               <option value="pending">Pending</option>
-              <option value="under_review">Under Review</option>
-              <option value="additional_info_required">Additional Info Required</option>
-              <option value="verified">Verified</option>
-              <option value="rejected">Rejected</option>
               <option value="suspended">Suspended</option>
+              <option value="rejected">Rejected</option>
             </select>
             <button type="submit" className="btn btn-secondary">Filter</button>
           </form>
@@ -270,8 +270,8 @@ export default function PlatformAdminView() {
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleStatusAction('additional_info_required')}>
               Request Additional Info
             </button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => handleStatusAction('verified')}>
-              Approve &amp; Verify
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => handleStatusAction('active')}>
+              Activate / Restore Workspace
             </button>
             <button type="button" className="btn btn-danger btn-sm" onClick={() => handleStatusAction('rejected')}>
               Reject

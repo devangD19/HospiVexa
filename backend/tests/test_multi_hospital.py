@@ -118,7 +118,7 @@ class MultiHospitalTestCase(unittest.TestCase):
             )
         self.assertEqual(reg.status_code, 201, reg.get_json())
         data = reg.get_json()
-        self.assertEqual(data["hospital"]["verification_status"], "pending")
+        self.assertEqual(data["hospital"]["verification_status"], "active")
         self.assertFalse(data["admin"]["email_verified"])
         self.assertTrue(data["email_sent"])
         token = data["access_token"]
@@ -136,16 +136,8 @@ class MultiHospitalTestCase(unittest.TestCase):
         self.assertEqual(v2.status_code, 400)
 
         headers = {"Authorization": f"Bearer {token}"}
-        # Still blocked from workspace until Platform Admin verifies!
-        self.assertEqual(self.client.get("/api/patients", headers=headers).status_code, 403)
-
-        # Approve via Platform Admin
-        approve = self.client.patch(
-            f"/api/platform/hospitals/{hid}/status",
-            headers=self.platform_headers,
-            json={"status": "verified", "review_notes": "Checked in test"},
-        )
-        self.assertEqual(approve.status_code, 200)
+        # Self-service model: IMMEDIATELY accessible after email verification without Platform Admin approval!
+        self.assertEqual(self.client.get("/api/patients", headers=headers).status_code, 200)
         return hid, headers
 
     def test_full_onboarding_documents_verification_and_tenant_isolation(self):
@@ -190,7 +182,7 @@ class MultiHospitalTestCase(unittest.TestCase):
         )
         self.assertEqual(reg_a.status_code, 201, reg_a.get_json())
         self.assertFalse(reg_a.get_json()["email_sent"])
-        self.assertEqual(reg_a.get_json()["hospital"]["verification_status"], "pending")
+        self.assertEqual(reg_a.get_json()["hospital"]["verification_status"], "active")
         hid_a = reg_a.get_json()["hospital"]["id"]
         headers_a = {"Authorization": f"Bearer {reg_a.get_json()['access_token']}"}
 
@@ -214,7 +206,7 @@ class MultiHospitalTestCase(unittest.TestCase):
         acc = self.client.get("/api/legal/acceptances", headers=headers_a).get_json()["acceptances"]
         self.assertEqual({a["document_type"] for a in acc}, {"terms_of_service", "privacy_policy"})
 
-        # Pending unverified Hospital A CANNOT access patients
+        # Unverified email still blocks normal workspace access (account security control)
         self.assertEqual(self.client.get("/api/patients", headers=headers_a).status_code, 403)
 
         # Submit profile Sections A-D
@@ -240,7 +232,7 @@ class MultiHospitalTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(prof.status_code, 200, prof.get_json())
-        self.assertEqual(prof.get_json()["hospital"]["verification_status"], "pending")
+        self.assertEqual(prof.get_json()["hospital"]["verification_status"], "active")
 
         # Fake PDF (wrong magic bytes) rejected!
         bad_doc = self.client.post(
@@ -260,10 +252,10 @@ class MultiHospitalTestCase(unittest.TestCase):
         )
         self.assertEqual(good_pdf.status_code, 201, good_pdf.get_json())
         doc_a_id = good_pdf.get_json()["document"]["id"]
-        # Uploading doc does NOT auto-verify!
+        # Uploading doc stores privately without changing self-service active status
         self.assertEqual(
             self.client.get("/api/hospitals/me", headers=headers_a).get_json()["hospital"]["verification_status"],
-            "pending",
+            "active",
         )
 
         # Platform Admin CANNOT access patient records directly (403)

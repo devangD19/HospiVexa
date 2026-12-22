@@ -26,7 +26,7 @@ from services.email_service import (
     send_email,
 )
 from services.errors import APIError
-from services.hospital_service import validate_password_strength
+from services.hospital_service import evaluate_and_activate_hospital, validate_password_strength
 from services.rate_limiter import get_client_ip, rate_limit
 from services.token_service import (
     consume_email_verification_token,
@@ -102,8 +102,11 @@ def verify_email():
     user_id = consume_email_verification_token(data["token"])
     if not user_id:
         raise APIError("Verification link is invalid or has expired.", 400)
+    verified_user = load_admin_with_hospital(user_id)
+    if verified_user and verified_user.get("hospital_id"):
+        evaluate_and_activate_hospital(verified_user["hospital_id"])
     log_admin_action(user_id, "auth.email_verified", resource_type="admin", resource_id=user_id)
-    return jsonify({"message": "Email verified successfully. You may continue onboarding."}), 200
+    return jsonify({"message": "Email verified successfully. Your hospital workspace is now active."}), 200
 
 
 @auth_bp.route("/resend-verification", methods=["POST"])
@@ -651,12 +654,10 @@ def login():
     status_notice = None
     if admin["role"] != "super_admin":
         h_status = admin.get("hospital_verification_status")
-        if not admin.get("email_verified"):
-            status_notice = "Your email address is not verified yet. Verify your email to unlock workspace access after approval."
-        elif h_status == "suspended" or admin.get("hospital_is_active") is False:
+        if h_status in {"suspended", "rejected"} or admin.get("hospital_is_active") is False:
             status_notice = "Your hospital workspace is currently suspended. Contact Platform Admin for assistance."
-        elif h_status and h_status != "verified":
-            status_notice = f"Your hospital application is currently '{h_status.replace('_', ' ')}'. Full workspace access opens after Platform Admin approval."
+        elif not admin.get("email_verified"):
+            status_notice = "Your email address is not verified yet. Verify your email to unlock your hospital workspace."
     log_admin_action(
         admin["id"],
         "auth.login_success",

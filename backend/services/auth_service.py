@@ -235,8 +235,11 @@ def require_platform_admin():
 def require_hospital_access(roles=None, allow_unverified=False):
     """Enforce hospital tenant isolation from server-side DB context (NEVER from request body).
 
-    Blocks Platform Admins from direct unrestricted access to patient/campaign data.
-    Blocks unverified/suspended/rejected hospitals from normal workspace access.
+    Self-service SaaS model:
+    - No manual Platform Admin approval is required for normal workspace access.
+    - Email verification remains mandatory as an account-security control.
+    - Platform Admins remain blocked from unrestricted access to patient/campaign data.
+    - Suspended or rejected hospitals remain strictly blocked as a platform safety control.
     """
 
     def decorator(func):
@@ -245,7 +248,7 @@ def require_hospital_access(roles=None, allow_unverified=False):
             admin = get_current_admin_from_header()
             if admin["role"] == "super_admin" or admin.get("hospital_id") is None:
                 raise APIError(
-                    "Platform Admins manage verification and platform settings and cannot directly access hospital patient records or campaigns.",
+                    "Platform Admins manage platform operations and cannot directly access hospital patient records or campaigns.",
                     403,
                 )
             if roles and admin["role"] not in roles:
@@ -258,14 +261,15 @@ def require_hospital_access(roles=None, allow_unverified=False):
                         403,
                         {"reason": "email_not_verified"},
                     )
-                if admin.get("hospital_verification_status") != "verified" or not admin.get("hospital_is_active"):
+                h_status = admin.get("hospital_verification_status")
+                if h_status in {"suspended", "rejected"} or not admin.get("hospital_is_active"):
                     raise APIError(
-                        f"Your hospital workspace is currently '{admin.get('hospital_verification_status')}'. "
-                        "Normal access is available only after Platform Admin approval.",
+                        f"Your hospital workspace is currently '{h_status}'. "
+                        "Access is restricted. Please contact Platform Admin for assistance.",
                         403,
                         {
-                            "reason": "hospital_not_verified",
-                            "verification_status": admin.get("hospital_verification_status"),
+                            "reason": "hospital_restricted",
+                            "verification_status": h_status,
                         },
                     )
 

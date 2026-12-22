@@ -275,7 +275,7 @@ class Phase5EnvironmentAndSimulationTests(unittest.TestCase):
             self.assertEqual(reg_data["email_mode"], "local_email_preview")
             self.assertIn("LOCAL EMAIL PREVIEW", reg_data["email_notice"])
             self.assertEqual(reg_data["admin"]["hospital_name"], "Preview Care Hospital")
-            self.assertEqual(reg_data["admin"]["hospital_verification_status"], "pending")
+            self.assertEqual(reg_data["admin"]["hospital_verification_status"], "active")
             self.assertEqual(reg_data["admin"]["mobile_number"], "+919876501234")
             self.assertNotIn("token=", str(reg_data["email_notice"]))
 

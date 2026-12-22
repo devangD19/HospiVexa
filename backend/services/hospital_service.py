@@ -19,6 +19,7 @@ from services.token_service import create_email_verification_token
 from services.validation import normalize_phone_number, validate_email
 
 VERIFICATION_STATUSES = {
+    "active",
     "pending",
     "under_review",
     "additional_info_required",
@@ -26,6 +27,8 @@ VERIFICATION_STATUSES = {
     "rejected",
     "suspended",
 }
+
+RESTRICTED_HOSPITAL_STATUSES = {"suspended", "rejected"}
 
 ALLOWED_DOCUMENT_TYPES = {
     "registration_certificate",
@@ -154,7 +157,7 @@ def register_hospital(data, ip_address=None):
             cur.execute(
                 """
                 INSERT INTO hospitals (official_name, official_email, contact_number, verification_status, is_active)
-                VALUES (%s, %s, %s, 'pending', TRUE)
+                VALUES (%s, %s, %s, 'active', TRUE)
                 """,
                 (official_name, email, mobile_number),
             )
@@ -198,7 +201,7 @@ def register_hospital(data, ip_address=None):
             cur.execute(
                 """
                 INSERT INTO hospital_verifications (hospital_id, previous_status, new_status, reason, changed_by)
-                VALUES (%s, NULL, 'pending', 'Initial hospital registration submitted', %s)
+                VALUES (%s, NULL, 'active', 'Hospital registered via self-service onboarding (no manual approval required)', %s)
                 """,
                 (hospital_id, user_id),
             )
@@ -223,8 +226,8 @@ def register_hospital(data, ip_address=None):
             f"Hello {representative_name},\n\n"
             f"Thank you for registering {official_name} on Hospivexa.\n"
             f"Verify your email address using this single-use link:\n{verify_url}\n\n"
-            "Note: Email verification confirms your email only. Workspace activation still requires "
-            "hospital profile submission, document upload, and Platform Admin review."
+            "Note: Please verify your email address to activate your self-service hospital workspace, "
+            "then complete your hospital profile and upload applicable registration documents for record-keeping."
         ),
         category="email_verification",
     )
@@ -258,14 +261,89 @@ def register_hospital(data, ip_address=None):
     }
 
 
+def compute_onboarding_readiness(hospital):
+    """Compute honest self-service onboarding checklist strictly from DB records."""
+    prof = hospital.get("profile") or {}
+    docs = hospital.get("documents") or []
+    email_verified = bool(hospital.get("has_verified_email"))
+    profile_completed = all(
+        bool(str(v or "").strip())
+        for v in (
+            hospital.get("official_name"),
+            prof.get("hospital_type"),
+            prof.get("registered_address"),
+            prof.get("city"),
+            prof.get("state"),
+            prof.get("representative_name"),
+        )
+    )
+    documents_uploaded = len(docs) > 0
+    restricted = (
+        not bool(hospital.get("is_active", True))
+        or hospital.get("verification_status") in RESTRICTED_HOSPITAL_STATUSES
+    )
+    workspace_active = bool(not restricted and email_verified)
+    return {
+        "email_verified": email_verified,
+        "profile_completed": profile_completed,
+        "documents_uploaded": documents_uploaded,
+        "document_count": len(docs),
+        "workspace_active": workspace_active,
+        "is_restricted": restricted,
+        "onboarding_completed_at": hospital.get("onboarding_completed_at"),
+    }
+
+
+def evaluate_and_activate_hospital(hospital_id):
+    """Automatically activate an eligible hospital workspace without manual Platform Admin approval.
+
+    Never overrides 'suspended' or 'rejected' safety states.
+    """
+    if not hospital_id:
+        return None
+    hospital = get_hospital_detail(int(hospital_id))
+    status = hospital.get("verification_status")
+    if status in RESTRICTED_HOSPITAL_STATUSES or not hospital.get("is_active", True):
+        return hospital
+
+    readiness = hospital["onboarding"]
+    updates = []
+    params = []
+    should_log = False
+
+    if status in {"pending", "under_review", "additional_info_required"}:
+        updates.append("verification_status = 'active'")
+        should_log = True
+    if readiness["email_verified"] and readiness["profile_completed"] and not hospital.get("onboarding_completed_at"):
+        updates.append("onboarding_completed_at = UTC_TIMESTAMP()")
+
+    if updates:
+        params.append(int(hospital_id))
+        with db_cursor(commit=True) as cur:
+            cur.execute(
+                f"UPDATE hospitals SET {', '.join(updates)} WHERE id = %s",
+                tuple(params),
+            )
+            if should_log:
+                cur.execute(
+                    """
+                    INSERT INTO hospital_verifications (hospital_id, previous_status, new_status, reason, changed_by)
+                    VALUES (%s, %s, 'active', 'Workspace activated automatically via self-service onboarding', NULL)
+                    """,
+                    (int(hospital_id), status),
+                )
+        hospital = get_hospital_detail(int(hospital_id))
+    return hospital
+
+
 def get_hospital_detail(hospital_id):
-    """Fetch hospital identity, profile, document metadata, and verification history."""
+    """Fetch hospital identity, profile, document metadata, onboarding checklist, and history."""
     with db_cursor() as cur:
         cur.execute(
             """
             SELECT id, official_name, official_email, contact_number, verification_status,
                    is_active, rejection_reason, review_notes, reviewed_by, reviewed_at,
-                   created_at, updated_at
+                   onboarding_completed_at, created_at, updated_at
             FROM hospitals
             WHERE id = %s
             """,
@@ -321,6 +399,7 @@ def get_hospital_detail(hospital_id):
         )
         hospital["has_verified_email"] = (cur.fetchone() or {}).get("cnt", 0) > 0
 
+    hospital["onboarding"] = compute_onboarding_readiness(hospital)
     return hospital
 
 
@@ -464,21 +543,7 @@ def update_hospital_profile(hospital_id, data):
             ),
         )
 
-        # Submitting for review never auto-verifies; moves additional_info_required/pending to pending/under_review notice
-        if submit_for_review and existing["verification_status"] == "additional_info_required":
-            cur.execute(
-                "UPDATE hospitals SET verification_status = 'pending' WHERE id = %s",
-                (hospital_id,),
-            )
-            cur.execute(
-                """
-                INSERT INTO hospital_verifications (hospital_id, previous_status, new_status, reason, changed_by)
-                VALUES (%s, 'additional_info_required', 'pending', 'Updated profile resubmitted by hospital', NULL)
-                """,
-                (hospital_id,),
-            )
-
-    return get_hospital_detail(hospital_id)
+    return evaluate_and_activate_hospital(hospital_id)
 
 
 def save_hospital_document(hospital_id, uploaded_by, document_type, raw_filename, file_bytes):
@@ -535,6 +600,8 @@ def save_hospital_document(hospital_id, uploaded_by, document_type, raw_filename
             ),
         )
         doc_id = cur.lastrowid
+
+    evaluate_and_activate_hospital(hospital_id)
 
     with db_cursor() as cur:
         cur.execute(

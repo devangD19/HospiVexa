@@ -3,11 +3,12 @@ import { api } from '../api/client';
 import { IconAlert, IconCheckCircle, IconFileText, IconShield } from './Icons';
 
 const STATUS_META = {
-  pending: { label: 'Pending Review', badge: 'badge badge-ochre' },
-  under_review: { label: 'Under Review', badge: 'badge badge-slate' },
-  additional_info_required: { label: 'Additional Information Required', badge: 'badge badge-ochre' },
-  verified: { label: 'Verified & Active', badge: 'badge badge-sage' },
-  rejected: { label: 'Rejected', badge: 'badge badge-terracotta' },
+  active: { label: 'Workspace Active', badge: 'badge badge-sage' },
+  verified: { label: 'Workspace Active', badge: 'badge badge-sage' },
+  pending: { label: 'Setup In Progress', badge: 'badge badge-ochre' },
+  under_review: { label: 'Setup In Progress', badge: 'badge badge-slate' },
+  additional_info_required: { label: 'Action Needed', badge: 'badge badge-ochre' },
+  rejected: { label: 'Restricted', badge: 'badge badge-terracotta' },
   suspended: { label: 'Suspended', badge: 'badge badge-terracotta' },
 };
 
@@ -26,6 +27,7 @@ export default function HospitalOnboardingView({
   localEmailPreviewEnabled = false,
   onOpenEmailPreview,
   onRefreshUser,
+  onEnterDashboard,
 }) {
   const [section, setSection] = useState(initialSection);
   const [hospital, setHospital] = useState(null);
@@ -92,9 +94,12 @@ export default function HospitalOnboardingView({
     try {
       const res = await api.saveHospitalProfile({ ...form, submit_for_review: submitForReview });
       setHospital(res.hospital);
+      if (onRefreshUser) {
+        await onRefreshUser();
+      }
       setNotice(
         submitForReview
-          ? 'Hospital profile submitted for Platform Admin review.'
+          ? 'Hospital profile completed. Your workspace is ready for use.'
           : 'Hospital profile draft saved.'
       );
       if (submitForReview) setSection('status');
@@ -117,8 +122,11 @@ export default function HospitalOnboardingView({
     try {
       await api.uploadHospitalDocument(docType, docFile);
       setDocFile(null);
-      setNotice('Document uploaded securely to private storage.');
-      loadHospital();
+      setNotice('Document uploaded securely to private storage for record-keeping.');
+      await loadHospital();
+      if (onRefreshUser) {
+        await onRefreshUser();
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -177,14 +185,30 @@ export default function HospitalOnboardingView({
     );
   }
 
-  const stMeta = STATUS_META[hospital.verification_status] || STATUS_META.pending;
+  const onboarding = hospital.onboarding || {};
+  const isRestricted = Boolean(
+    onboarding.is_restricted ||
+      hospital.verification_status === 'suspended' ||
+      hospital.verification_status === 'rejected' ||
+      hospital.is_active === false
+  );
+  const emailDone = Boolean(admin?.email_verified || onboarding.email_verified);
+  const profileDone = Boolean(onboarding.profile_completed);
+  const docsDone = Boolean(onboarding.documents_uploaded || (hospital.documents || []).length > 0);
+  const workspaceActive = Boolean(!isRestricted && emailDone);
+
+  const stMeta = isRestricted
+    ? STATUS_META[hospital.verification_status] || STATUS_META.suspended
+    : workspaceActive
+    ? STATUS_META.active
+    : { label: 'Verify Email', badge: 'badge badge-ochre' };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div className="page-intro">
         <div>
           <h2>{hospital.official_name}</h2>
-          <p>Hospital onboarding, profile details, verification documents, and approval status.</p>
+          <p>Self-service hospital setup, profile details, and private registration documents.</p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleRefreshStatus}>
@@ -253,47 +277,88 @@ export default function HospitalOnboardingView({
       {section === 'status' && (
         <div className="grid-sidebar-split">
           <section className="card">
-            <div className="card-header" style={{ marginBottom: 12 }}>
-              <h3 className="card-title">Verification Status</h3>
+            <div className="card-header" style={{ marginBottom: 14 }}>
+              <h3 className="card-title">Hospital Setup</h3>
               <span className={stMeta.badge}>{stMeta.label}</span>
             </div>
-            <p className="muted" style={{ marginTop: 0, lineHeight: 1.6 }}>
-              Uploading a registration certificate does <strong>not</strong> automatically verify
-              your hospital. Approval requires deliberate review by a Hospivexa Platform Admin. No
-              government registry check is claimed unless externally verified.
-            </p>
-            {hospital.rejection_reason && (
-              <div className="alert alert-error" style={{ marginTop: 12 }}>
+
+            {isRestricted ? (
+              <div className="alert alert-error" style={{ marginBottom: 16 }}>
                 <IconAlert size={16} />
-                <div><strong>Reviewer note:</strong> {hospital.rejection_reason}</div>
+                <div>
+                  <strong>Workspace access restricted.</strong>{' '}
+                  {hospital.rejection_reason || 'This hospital account is currently suspended. Contact Platform Admin for assistance.'}
+                </div>
+              </div>
+            ) : workspaceActive ? (
+              <div className="alert alert-success" style={{ marginBottom: 16, flexDirection: 'column', alignItems: 'flex-start', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                  <IconCheckCircle size={18} />
+                  <span>
+                    Your hospital workspace is ready. You can now manage patients, create message
+                    templates, organize WhatsApp campaigns and monitor communication performance.
+                  </span>
+                </div>
+                {onEnterDashboard && (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={onEnterDashboard}>
+                    Enter Hospital Dashboard
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="alert alert-warning" style={{ marginBottom: 16 }}>
+                <IconShield size={16} />
+                <span>
+                  Verify your email address to activate your hospital workspace. No manual Platform
+                  Admin approval is required.
+                </span>
               </div>
             )}
-            <div style={{ marginTop: 16, display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
-              <div className="card-subtle">
-                <div className="muted">Email Verified</div>
-                <div style={{ fontWeight: 600, marginTop: 4 }}>{admin?.email_verified ? 'Yes' : 'Pending'}</div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
+              <div className="card-subtle" style={{ padding: '12px 14px' }}>
+                <div className="muted" style={{ fontSize: 12 }}>Email Verification</div>
+                <div style={{ fontWeight: 600, marginTop: 4, color: emailDone ? 'var(--sage)' : 'var(--ochre)' }}>
+                  {emailDone ? 'Verified' : 'Pending'}
+                </div>
               </div>
-              <div className="card-subtle">
-                <div className="muted">Profile Submitted</div>
-                <div style={{ fontWeight: 600, marginTop: 4 }}>{hospital.profile?.submitted_at ? 'Yes' : 'Incomplete'}</div>
+              <div className="card-subtle" style={{ padding: '12px 14px' }}>
+                <div className="muted" style={{ fontSize: 12 }}>Hospital Profile</div>
+                <div style={{ fontWeight: 600, marginTop: 4, color: profileDone ? 'var(--sage)' : 'var(--ochre)' }}>
+                  {profileDone ? 'Completed' : 'Incomplete'}
+                </div>
               </div>
-              <div className="card-subtle">
-                <div className="muted">Documents Uploaded</div>
-                <div style={{ fontWeight: 600, marginTop: 4 }}>{(hospital.documents || []).length}</div>
+              <div className="card-subtle" style={{ padding: '12px 14px' }}>
+                <div className="muted" style={{ fontSize: 12 }}>Registration Documents</div>
+                <div style={{ fontWeight: 600, marginTop: 4, color: docsDone ? 'var(--sage)' : 'var(--text-secondary)' }}>
+                  {docsDone ? `Uploaded (${(hospital.documents || []).length})` : 'Not uploaded yet'}
+                </div>
+              </div>
+              <div className="card-subtle" style={{ padding: '12px 14px' }}>
+                <div className="muted" style={{ fontSize: 12 }}>Workspace Status</div>
+                <div style={{ fontWeight: 600, marginTop: 4, color: workspaceActive ? 'var(--sage)' : isRestricted ? 'var(--terracotta)' : 'var(--ochre)' }}>
+                  {isRestricted ? 'Suspended' : workspaceActive ? 'Active' : 'Verify Email'}
+                </div>
               </div>
             </div>
+
+            <p className="muted" style={{ marginTop: 14, marginBottom: 0, fontSize: 12.5, lineHeight: 1.55 }}>
+              Registration documents are stored privately for hospital record-keeping and
+              transparency. Uploading a document does not imply government verification or legal
+              certification.
+            </p>
           </section>
 
           <aside className="card">
-            <h3 className="card-title" style={{ marginBottom: 12 }}>Status History</h3>
+            <h3 className="card-title" style={{ marginBottom: 12 }}>Account Activity</h3>
             {(hospital.verification_history || []).length === 0 ? (
-              <div className="muted">No status changes yet.</div>
+              <div className="muted">No account events yet.</div>
             ) : (
               hospital.verification_history.map((item) => (
                 <div key={item.id} className="dept-row" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <span className={(STATUS_META[item.new_status] || STATUS_META.pending).badge}>
-                      {item.new_status.replaceAll('_', ' ')}
+                    <span className={(STATUS_META[item.new_status] || STATUS_META.active).badge}>
+                      {item.new_status === 'verified' ? 'active' : item.new_status.replaceAll('_', ' ')}
                     </span>
                     <span className="muted tabular">{String(item.created_at)}</span>
                   </div>
@@ -310,7 +375,7 @@ export default function HospitalOnboardingView({
           <div className="card-header">
             <div>
               <h3 className="card-title">Hospital Profile Setup</h3>
-              <p className="card-desc">Complete Sections A through D before submitting for review.</p>
+              <p className="card-desc">Complete Sections A through D to finish your hospital setup.</p>
             </div>
           </div>
 
@@ -372,7 +437,7 @@ export default function HospitalOnboardingView({
                 Save Draft
               </button>
               <button type="button" className="btn btn-primary" disabled={loading} onClick={() => handleSaveProfile(true)}>
-                {loading ? 'Saving…' : 'Submit Profile for Review'}
+                {loading ? 'Saving…' : 'Save & Complete Profile'}
               </button>
             </div>
           )}
