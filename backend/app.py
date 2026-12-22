@@ -9,6 +9,7 @@ from config.settings import Config
 from routes.analytics_routes import analytics_bp
 from routes.auth_routes import auth_bp
 from routes.campaign_routes import campaign_bp
+from routes.hospibot_routes import hospibot_bp
 from routes.hospital_routes import hospital_bp
 from routes.legal_routes import legal_bp
 from routes.patient_routes import patient_bp
@@ -100,6 +101,7 @@ def create_app(start_scheduler=False, config_overrides=None):
     app.register_blueprint(template_library_bp)
     app.register_blueprint(whatsapp_bp)
     app.register_blueprint(campaign_bp)
+    app.register_blueprint(hospibot_bp)
     app.register_blueprint(hospital_bp)
     app.register_blueprint(platform_bp)
     app.register_blueprint(legal_bp)

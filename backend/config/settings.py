@@ -165,6 +165,17 @@ class Config:
         os.getenv("LOCAL_MAILBOX_DIR", str(PRIVATE_STORAGE_DIR / "local_mailbox"))
     ).resolve()
 
+    # HospiBot RAG & LLM settings (optional external provider; local_rag works with zero paid API)
+    HOSPIBOT_LLM_PROVIDER = os.getenv("HOSPIBOT_LLM_PROVIDER", "local_rag").strip().lower()
+    HOSPIBOT_API_KEY = os.getenv("HOSPIBOT_API_KEY", "").strip()
+    HOSPIBOT_API_BASE_URL = os.getenv("HOSPIBOT_API_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    HOSPIBOT_MODEL = os.getenv("HOSPIBOT_MODEL", "gpt-4o-mini").strip()
+    HOSPIBOT_EMBEDDING_MODEL = os.getenv("HOSPIBOT_EMBEDDING_MODEL", "").strip()
+    HOSPIBOT_TIMEOUT_SECONDS = int(os.getenv("HOSPIBOT_TIMEOUT_SECONDS", "20"))
+    HOSPIBOT_RETENTION_DAYS = max(1, int(os.getenv("HOSPIBOT_RETENTION_DAYS", "90")))
+    HOSPIBOT_RATE_LIMIT_MAX = int(os.getenv("HOSPIBOT_RATE_LIMIT_MAX", "20"))
+    HOSPIBOT_RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("HOSPIBOT_RATE_LIMIT_WINDOW_SECONDS", "60"))
+
     @classmethod
     def is_email_configured(cls, app_config=None):
         cfg = app_config or {}

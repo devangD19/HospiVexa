@@ -4,6 +4,7 @@ import AnalyticsView from './components/AnalyticsView';
 import CampaignsView from './components/CampaignsView';
 import DashboardView from './components/DashboardView';
 import HospiBotPlaceholderView from './components/HospiBotPlaceholderView';
+import HospiBotWidget from './components/HospiBotWidget';
 import HospitalOnboardingView from './components/HospitalOnboardingView';
 import {
   BrandLogo,
@@ -54,6 +55,7 @@ function buildNavGroups(admin) {
           { id: 'platform_verification', label: 'Platform Overview', subtitle: 'Hospital usage, analytics & safety controls', icon: IconShield },
           { id: 'platform_templates', label: 'Template Library', subtitle: 'Publish reusable shared templates for hospitals', icon: IconFileText },
           { id: 'platform_audit_logs', label: 'Audit Logs', subtitle: 'Security events & governance trail', icon: IconList },
+          { id: 'hospibot', label: 'HospiBot', subtitle: 'RAG operational assistant & docs', icon: IconMessageCircle },
         ],
       },
       {
@@ -126,14 +128,12 @@ function buildNavGroups(admin) {
     groups.push({ label: 'Insights & Logs', items: insightItems });
   }
 
-  if (canViewCampaigns(role)) {
-    groups.push({
-      label: 'Assistant',
-      items: [
-        { id: 'hospibot', label: 'HospiBot', subtitle: 'Hospital knowledge assistant (preview)', icon: IconMessageCircle, tag: 'Soon' },
-      ],
-    });
-  }
+  groups.push({
+    label: 'Assistant',
+    items: [
+      { id: 'hospibot', label: 'HospiBot', subtitle: 'RAG operational assistant & docs', icon: IconMessageCircle },
+    ],
+  });
 
   const adminItems = [];
   if (canManageHospitalProfile(role)) {
@@ -551,7 +551,7 @@ export default function App() {
           )}
           {activeTab === 'analytics' && verifiedHospital && canViewAnalytics(admin.role) && <AnalyticsView />}
           {activeTab === 'logs' && verifiedHospital && canViewLogs(admin.role) && <LogsView />}
-          {activeTab === 'hospibot' && verifiedHospital && canViewCampaigns(admin.role) && <HospiBotPlaceholderView />}
+          {activeTab === 'hospibot' && (verifiedHospital || platformUser) && <HospiBotPlaceholderView />}
           {(activeTab === 'onboarding_status' ||
             activeTab === 'onboarding_profile' ||
             activeTab === 'onboarding_documents') && !platformUser && (
@@ -603,6 +603,7 @@ export default function App() {
       {emailPreviewOpen && platformInfo.local_email_preview_enabled && (
         <LocalEmailPreviewModal onClose={() => setEmailPreviewOpen(false)} />
       )}
+      {admin && (verifiedHospital || platformUser) && <HospiBotWidget />}
     </div>
   );
 }

@@ -327,4 +327,23 @@ export const api = {
   getCampaignAnalytics: (id) => request(`/api/analytics/campaigns/${id}`),
   downloadCampaignReport: (id) =>
     request(`/api/analytics/campaigns/${id}/export`, { rawResponse: true }),
+
+  // HospiBot RAG Assistant
+  getHospiBotStatus: () => request('/api/hospibot/status'),
+  sendHospiBotMessage: (message, conversationId = null) =>
+    request('/api/hospibot/chat', {
+      method: 'POST',
+      body: JSON.stringify(
+        conversationId ? { message, conversation_id: conversationId } : { message }
+      ),
+    }),
+  getHospiBotConversations: () => request('/api/hospibot/conversations'),
+  getHospiBotConversation: (id) => request(`/api/hospibot/conversations/${id}`),
+  deleteHospiBotConversation: (id) =>
+    request(`/api/hospibot/conversations/${id}`, { method: 'DELETE' }),
+  getHospiBotKnowledge: () => request('/api/hospibot/knowledge'),
+  addHospiBotKnowledge: (payload) =>
+    request('/api/hospibot/knowledge', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteHospiBotKnowledge: (id) =>
+    request(`/api/hospibot/knowledge/${id}`, { method: 'DELETE' }),
 };
