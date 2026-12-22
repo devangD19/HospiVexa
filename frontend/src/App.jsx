@@ -26,6 +26,7 @@ import LoginView from './components/LoginView';
 import LogsView from './components/LogsView';
 import PatientsView from './components/PatientsView';
 import PlatformAdminView from './components/PlatformAdminView';
+import PlatformAuditLogsView from './components/PlatformAuditLogsView';
 import PlatformTemplateLibraryView from './components/PlatformTemplateLibraryView';
 import SettingsView from './components/SettingsView';
 import SegmentsView from './components/SegmentsView';
@@ -50,8 +51,9 @@ function buildNavGroups(admin) {
       {
         label: 'Platform Governance',
         items: [
-          { id: 'platform_verification', label: 'Registered Hospitals', subtitle: 'Monitor hospitals, documents & safety controls', icon: IconShield },
+          { id: 'platform_verification', label: 'Platform Overview', subtitle: 'Hospital usage, analytics & safety controls', icon: IconShield },
           { id: 'platform_templates', label: 'Template Library', subtitle: 'Publish reusable shared templates for hospitals', icon: IconFileText },
+          { id: 'platform_audit_logs', label: 'Audit Logs', subtitle: 'Security events & governance trail', icon: IconList },
         ],
       },
       {
@@ -535,6 +537,7 @@ export default function App() {
           )}
           {activeTab === 'platform_verification' && platformUser && <PlatformAdminView />}
           {activeTab === 'platform_templates' && platformUser && <PlatformTemplateLibraryView />}
+          {activeTab === 'platform_audit_logs' && platformUser && <PlatformAuditLogsView />}
           {activeTab === 'dashboard' && verifiedHospital && <DashboardView onNavigate={handleSelectTab} />}
           {activeTab === 'patients' && verifiedHospital && <PatientsView admin={admin} />}
           {activeTab === 'segments' && verifiedHospital && <SegmentsView admin={admin} />}

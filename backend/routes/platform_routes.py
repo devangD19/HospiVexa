@@ -1,5 +1,6 @@
 from flask import Blueprint, g, jsonify, request, send_file
 
+from services.analytics_service import get_platform_analytics, list_platform_audit_logs
 from services.audit_service import log_admin_action
 from services.auth_service import require_platform_admin
 from services.errors import APIError
@@ -9,6 +10,7 @@ from services.hospital_service import (
     list_hospitals_for_platform,
     update_hospital_verification_status,
 )
+from services.validation import parse_pagination
 from services.whatsapp_service import get_platform_whatsapp_health
 
 platform_bp = Blueprint("platform", __name__, url_prefix="/api/platform")
@@ -87,3 +89,36 @@ def platform_download_document(hospital_id, doc_id):
 def platform_whatsapp_health():
     """Return limited WhatsApp integration health per hospital (NO tokens, secrets, or contacts)."""
     return jsonify({"hospitals": get_platform_whatsapp_health()}), 200
+
+
+@platform_bp.route("/analytics", methods=["GET"])
+@require_platform_admin()
+def platform_analytics():
+    """Return strictly aggregated platform-wide and hospital-wise analytics (no patient PII)."""
+    return jsonify(
+        get_platform_analytics(
+            date_from=request.args.get("date_from"),
+            date_to=request.args.get("date_to"),
+            days=request.args.get("days"),
+            search=request.args.get("search"),
+            status=request.args.get("status"),
+        )
+    ), 200
+
+
+@platform_bp.route("/audit-logs", methods=["GET"])
+@require_platform_admin()
+def platform_audit_logs():
+    """Return paginated, sanitized audit logs for Platform Admin security monitoring."""
+    page, limit, offset = parse_pagination(request.args)
+    return jsonify(
+        list_platform_audit_logs(
+            search=request.args.get("search"),
+            category=request.args.get("category"),
+            date_from=request.args.get("date_from"),
+            date_to=request.args.get("date_to"),
+            page=page,
+            limit=limit,
+            offset=offset,
+        )
+    ), 200

@@ -147,6 +147,18 @@ export const api = {
   downloadPlatformDocument: (hospitalId, docId) =>
     request(`/api/platform/hospitals/${hospitalId}/documents/${docId}/download`, { rawResponse: true }),
   getPlatformWhatsappHealth: () => request('/api/platform/whatsapp-health'),
+  getPlatformAnalytics: (params = {}) => {
+    const query = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+    ).toString();
+    return request(`/api/platform/analytics${query ? `?${query}` : ''}`);
+  },
+  getPlatformAuditLogs: (params = {}) => {
+    const query = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+    ).toString();
+    return request(`/api/platform/audit-logs${query ? `?${query}` : ''}`);
+  },
 
   // Legal Documents
   getLegalDocuments: () => request('/api/legal/documents'),
@@ -306,7 +318,12 @@ export const api = {
     return request(`/api/webhooks/logs${query ? `?${query}` : ''}`);
   },
 
-  getAnalyticsOverview: () => request('/api/analytics/overview'),
+  getAnalyticsOverview: (params = {}) => {
+    const query = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+    ).toString();
+    return request(`/api/analytics/overview${query ? `?${query}` : ''}`);
+  },
   getCampaignAnalytics: (id) => request(`/api/analytics/campaigns/${id}`),
   downloadCampaignReport: (id) =>
     request(`/api/analytics/campaigns/${id}/export`, { rawResponse: true }),

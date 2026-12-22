@@ -1,4 +1,15 @@
 import { useEffect, useState } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { api } from '../api/client';
 import {
   IconAlert,
@@ -6,66 +17,67 @@ import {
   IconFileText,
   IconMessageCircle,
   IconSend,
-  IconShield,
   IconUsers,
 } from './Icons';
 
 function statusBadgeClass(status) {
   if (status === 'completed') return 'badge badge-sage';
   if (status === 'failed' || status === 'cancelled') return 'badge badge-terracotta';
-  if (status === 'scheduled' || status === 'running') return 'badge badge-slate';
+  if (status === 'scheduled' || status === 'running' || status === 'approved') return 'badge badge-slate';
+  if (status === 'paused') return 'badge badge-ochre';
   return 'badge badge-neutral';
 }
 
 export default function DashboardView({ onNavigate }) {
-  const [health, setHealth] = useState(null);
+  const [days, setDays] = useState(30);
   const [waStatus, setWaStatus] = useState(null);
+  const [overview, setOverview] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
-  const [campaignTotal, setCampaignTotal] = useState(0);
-  const [patientTotal, setPatientTotal] = useState(0);
-  const [optedOutTotal, setOptedOutTotal] = useState(0);
-  const [templateTotal, setTemplateTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    async function loadSummary() {
-      setLoading(true);
-      try {
-        const [h, wa, pAll, pOut, tpls, camps] = await Promise.all([
-          api.getHealth(),
-          api.getWhatsappStatus(),
-          api.getPatients({ limit: 1 }),
-          api.getPatients({ whatsapp_status: 'unsubscribed', limit: 1 }),
-          api.getTemplates(),
-          api.getCampaigns({ limit: 6 }),
-        ]);
-        setHealth(h);
-        setWaStatus(wa);
-        setPatientTotal(pAll.pagination?.total || 0);
-        setOptedOutTotal(pOut.pagination?.total || 0);
-        setTemplateTotal((tpls.templates || []).length);
-        setCampaigns(camps.campaigns || []);
-        setCampaignTotal(camps.pagination?.total || (camps.campaigns || []).length);
-      } catch (err) {
-        setError(err.message);
-      } finally {
-        setLoading(false);
-      }
+  async function loadSummary(selectedDays = days) {
+    setLoading(true);
+    setError('');
+    try {
+      const [wa, ov, camps] = await Promise.all([
+        api.getWhatsappStatus(),
+        api.getAnalyticsOverview({ days: selectedDays }),
+        api.getCampaigns({ limit: 6 }),
+      ]);
+      setWaStatus(wa);
+      setOverview(ov);
+      setCampaigns(camps.campaigns || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
     }
-    loadSummary();
-  }, []);
+  }
+
+  useEffect(() => {
+    loadSummary(days);
+  }, [days]);
+
+  const totals = overview?.totals || {};
+  const trends = overview?.delivery_trends || [];
+  const statusData = (overview?.campaign_status_distribution || []).filter((r) => r.count > 0);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div className="page-intro">
         <div>
-          <h2>Communication Overview</h2>
-          <p>Current contact directory, template library, and recent WhatsApp campaign activity.</p>
+          <h2>Hospital Dashboard</h2>
+          <p>Real-time patient subscription counts, campaign lifecycle metrics, and WhatsApp delivery performance.</p>
         </div>
-        <div className="row-actions">
+        <div className="row-actions" style={{ flexWrap: 'wrap' }}>
+          <select className="select" style={{ width: 'auto' }} value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            <option value={7}>Last 7 Days</option>
+            <option value={30}>Last 30 Days</option>
+            <option value={90}>Last 90 Days</option>
+          </select>
           <button type="button" className="btn btn-secondary" onClick={() => onNavigate('patients')}>
-            Import Contacts
+            Add / Import Patients
           </button>
           <button type="button" className="btn btn-primary" onClick={() => onNavigate('campaigns')}>
             <IconSend size={14} />
@@ -102,43 +114,107 @@ export default function DashboardView({ onNavigate }) {
       <div className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-top">
-            <span className="kpi-label">Patient Contacts</span>
+            <span className="kpi-label">Total Patients</span>
             <span className="kpi-icon"><IconUsers size={16} /></span>
           </div>
-          <div className="kpi-value">{patientTotal}</div>
-          <div className="kpi-meta tabular">{optedOutTotal} unsubscribed</div>
-        </div>
-
-        <div className="kpi-card">
-          <div className="kpi-top">
-            <span className="kpi-label">Message Templates</span>
-            <span className="kpi-icon"><IconFileText size={16} /></span>
+          <div className="kpi-value">{loading ? '—' : totals.total_patients ?? 0}</div>
+          <div className="kpi-meta tabular">
+            {totals.subscribed_patients ?? 0} subscribed · {totals.unsubscribed_patients ?? 0} unsubscribed
           </div>
-          <div className="kpi-value">{templateTotal}</div>
-          <div className="kpi-meta">Approved, pending &amp; draft</div>
         </div>
 
         <div className="kpi-card">
           <div className="kpi-top">
-            <span className="kpi-label">Total Campaigns</span>
+            <span className="kpi-label">Campaigns ({days}d)</span>
             <span className="kpi-icon"><IconSend size={16} /></span>
           </div>
-          <div className="kpi-value">{loading ? '—' : campaignTotal}</div>
-          <div className="kpi-meta">{campaigns.length} shown below</div>
+          <div className="kpi-value">{loading ? '—' : totals.total_campaigns ?? 0}</div>
+          <div className="kpi-meta tabular">
+            {totals.active_campaigns ?? 0} active · {totals.scheduled_campaigns ?? 0} scheduled · {totals.completed_campaigns ?? 0} done · {totals.failed_campaigns ?? 0} failed
+          </div>
         </div>
 
         <div className="kpi-card">
           <div className="kpi-top">
-            <span className="kpi-label">Platform Status</span>
-            <span className="kpi-icon"><IconShield size={16} /></span>
+            <span className="kpi-label">Accepted by Meta</span>
+            <span className="kpi-icon"><IconMessageCircle size={16} /></span>
           </div>
-          <div className="kpi-value kpi-value-sm">
-            {health?.database === 'connected' ? 'Database Connected' : 'Checking…'}
-          </div>
-          <div className="kpi-meta">
-            Cloud API: {waStatus?.configured ? 'Ready' : 'Awaiting credentials'}
+          <div className="kpi-value">{loading ? '—' : totals.total_sent ?? 0}</div>
+          <div className="kpi-meta tabular">
+            {totals.total_delivered ?? 0} delivered · {totals.total_read ?? 0} read
+            {(totals.total_simulated ?? 0) > 0 ? ` · ${totals.total_simulated} sim` : ''}
           </div>
         </div>
+
+        <div className="kpi-card">
+          <div className="kpi-top">
+            <span className="kpi-label">Delivery / Failure</span>
+            <span className="kpi-icon"><IconChart size={16} /></span>
+          </div>
+          <div className="kpi-value">
+            {loading ? '—' : totals.has_delivery_data ? `${totals.delivery_rate}%` : '—'}
+          </div>
+          <div className="kpi-meta tabular">
+            {totals.total_failed ?? 0} failed · Read: {totals.has_read_data ? `${totals.read_rate}%` : '—'}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid-2">
+        <section className="card">
+          <div className="card-header" style={{ marginBottom: 10 }}>
+            <div>
+              <h3 className="card-title">Message Delivery Trend</h3>
+              <p className="card-desc">Accepted (sent) vs delivered, read &amp; failed (excludes simulated demo sends).</p>
+            </div>
+          </div>
+          {trends.length === 0 ? (
+            <div className="muted" style={{ padding: '42px 0', textAlign: 'center', fontSize: 13 }}>
+              No live message events recorded in the last {days} days.
+            </div>
+          ) : (
+            <div style={{ width: '100%', height: 220 }}>
+              <ResponsiveContainer>
+                <LineChart data={trends}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E5E2D9" />
+                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#5F645F' }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#5F645F' }} />
+                  <Tooltip />
+                  <Line type="monotone" dataKey="sent" name="Accepted (Sent)" stroke="#5C7A89" strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="delivered" name="Delivered" stroke="#3F6A58" strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="read" name="Read" stroke="#292D2A" strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="failed" name="Failed" stroke="#B86B4B" strokeWidth={2} dot={false} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </section>
+
+        <section className="card">
+          <div className="card-header" style={{ marginBottom: 10 }}>
+            <div>
+              <h3 className="card-title">Campaign Status Distribution</h3>
+              <p className="card-desc">Breakdown of campaigns created in the selected range.</p>
+            </div>
+          </div>
+          {statusData.length === 0 ? (
+            <div className="muted" style={{ padding: '42px 0', textAlign: 'center', fontSize: 13 }}>
+              No campaigns created in the last {days} days.
+            </div>
+          ) : (
+            <div style={{ width: '100%', height: 220 }}>
+              <ResponsiveContainer>
+                <BarChart data={statusData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E5E2D9" />
+                  <XAxis dataKey="status" tick={{ fontSize: 11, fill: '#5F645F' }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#5F645F' }} />
+                  <Tooltip />
+                  <Bar dataKey="count" name="Campaigns" fill="#3F6A58" radius={[3, 3, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </section>
       </div>
 
       <div className="grid-sidebar-split">
@@ -146,7 +222,7 @@ export default function DashboardView({ onNavigate }) {
           <div className="card-header">
             <div>
               <h3 className="card-title">Recent Campaigns</h3>
-              <p className="card-desc">Delivery status across your latest outreach schedules.</p>
+              <p className="card-desc">Accepted (sent) counts are tracked separately from webhook-confirmed deliveries.</p>
             </div>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('campaigns')}>
               View All
@@ -196,39 +272,19 @@ export default function DashboardView({ onNavigate }) {
               <h3 className="card-title">Quick Workflows</h3>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ justifyContent: 'flex-start' }}
-                onClick={() => onNavigate('patients')}
-              >
+              <button type="button" className="btn btn-secondary" style={{ justifyContent: 'flex-start' }} onClick={() => onNavigate('patients')}>
                 <IconUsers size={15} />
                 Manage &amp; Import Patient Contacts
               </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ justifyContent: 'flex-start' }}
-                onClick={() => onNavigate('templates')}
-              >
+              <button type="button" className="btn btn-secondary" style={{ justifyContent: 'flex-start' }} onClick={() => onNavigate('templates')}>
                 <IconFileText size={15} />
                 Author Message Template
               </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ justifyContent: 'flex-start' }}
-                onClick={() => onNavigate('analytics')}
-              >
+              <button type="button" className="btn btn-secondary" style={{ justifyContent: 'flex-start' }} onClick={() => onNavigate('analytics')}>
                 <IconChart size={15} />
-                Review Delivery Analytics
+                Full Delivery Analytics
               </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ justifyContent: 'flex-start' }}
-                onClick={() => onNavigate('hospibot')}
-              >
+              <button type="button" className="btn btn-secondary" style={{ justifyContent: 'flex-start' }} onClick={() => onNavigate('hospibot')}>
                 <IconMessageCircle size={15} />
                 Preview HospiBot Assistant
               </button>
@@ -236,11 +292,10 @@ export default function DashboardView({ onNavigate }) {
           </div>
 
           <div className="card card-subtle">
-            <h3 className="card-title" style={{ marginBottom: 6 }}>Compliance Reminder</h3>
-            <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
-              Only <strong>subscribed</strong> patients receive WhatsApp campaigns. New contacts
-              default to <strong>unsubscribed</strong> until explicit opt-in is recorded, and
-              <code>STOP</code> replies unsubscribe automatically.
+            <h3 className="card-title" style={{ marginBottom: 6 }}>Reporting Integrity</h3>
+            <p className="muted" style={{ margin: 0, lineHeight: 1.55, fontSize: 12.5 }}>
+              Meta API acceptance is counted as <strong>Accepted (Sent)</strong>, not Delivered.
+              Simulated demo sends are excluded from real delivery rates.
             </p>
           </div>
         </aside>
