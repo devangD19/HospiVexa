@@ -5,11 +5,7 @@
 <p align="center">   <strong>Multi-Hospital WhatsApp Communication Platform</strong> </p>
 
 <p align="center">   <em>Connecting Hospitals, Caring for Patients.</em> </p>
-# HospiVexa — Multi-Hospital WhatsApp Communication Platform
 
-**Motto:** *Connecting Hospitals, Caring for Patients.*
-
-**HospiVexa** is a self-service, multi-hospital SaaS platform for hospital administrators, campaign managers, and staff to manage patient communication contacts, WhatsApp subscription preferences (`subscribed` / `unsubscribed`), reusable message templates, a central Platform Template Library, reliable MySQL-backed WhatsApp campaigns, interactive analytics, and a RAG-based operational assistant (**HospiBot**) powered by the **official Meta WhatsApp Business Cloud API**.
 
 > **Scope & Compliance Notice:** HospiVexa is a hospital communication and campaign engagement platform — **not** an ERP, EHR, or medical diagnosis system. All `1.0-draft` legal documents (Terms of Service, Privacy Policy, and Hospital Responsibility Policy) **must be reviewed by a qualified Indian legal professional before real-world production use**. Passing automated tests does not constitute guaranteed legal compliance or live Meta verification.
 
