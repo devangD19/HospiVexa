@@ -1,3 +1,10 @@
+ <p align="center">   <img src="frontend/public/assets/hospivexa-mark.png" alt="HospiVexa Logo" width="130" /> </p>
+
+<h1 align="center">HospiVexa</h1>
+
+<p align="center">   <strong>Multi-Hospital WhatsApp Communication Platform</strong> </p>
+
+<p align="center">   <em>Connecting Hospitals, Caring for Patients.</em> </p>
 # HospiVexa — Multi-Hospital WhatsApp Communication Platform
 
 **Motto:** *Connecting Hospitals, Caring for Patients.*
