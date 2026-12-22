@@ -95,6 +95,13 @@ def receive_hospital_whatsapp_webhook(hospital_id):
     if not isinstance(payload, dict):
         raise APIError("Webhook payload must be valid JSON.", 400)
 
+    # Reject cross-hospital payload spoofing if metadata.phone_number_id does not match this hospital
+    pnid = _extract_phone_number_id(payload)
+    if pnid:
+        resolved = resolve_hospital_id_by_phone_number_id(pnid)
+        if resolved is not None and resolved != hospital_id:
+            raise APIError("Webhook metadata phone_number_id does not match this hospital.", 403)
+
     summary = process_whatsapp_webhook_payload(payload, scoped_hospital_id=hospital_id)
     return jsonify({"status": "ok", "routed_hospital_id": hospital_id, **summary}), 200
 

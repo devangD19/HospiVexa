@@ -172,7 +172,7 @@ export default function App() {
   const [admin, setAdmin] = useState(null);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [waConfigured, setWaConfigured] = useState(null);
+  const [waStatus, setWaStatus] = useState(null);
   const [sessionNotice, setSessionNotice] = useState('');
   const [onboardingNotice, setOnboardingNotice] = useState('');
   const [publicLegalDoc, setPublicLegalDoc] = useState('');
@@ -236,13 +236,13 @@ export default function App() {
 
   useEffect(() => {
     if (!admin || isPlatformAdmin(admin)) {
-      setWaConfigured(null);
+      setWaStatus(null);
       return;
     }
     api
       .getWhatsappStatus()
-      .then((res) => setWaConfigured(Boolean(res.configured)))
-      .catch(() => setWaConfigured(false));
+      .then((res) => setWaStatus(res.connection_status || (res.configured ? 'verification_required' : 'not_configured')))
+      .catch(() => setWaStatus('not_configured'));
   }, [admin]);
 
   function handleAuthenticated(token, adminUser, emailNotice = '', rememberMe = true) {
@@ -493,13 +493,23 @@ export default function App() {
               <span className="status-pill" title="Meta WhatsApp Business Cloud API status">
                 <span
                   className={`status-dot ${
-                    waConfigured === null ? '' : waConfigured ? 'online' : 'pending'
+                    waStatus === null
+                      ? ''
+                      : waStatus === 'connected'
+                      ? 'online'
+                      : 'pending'
                   }`}
                 />
-                {waConfigured === null
+                {waStatus === null
                   ? 'Checking API'
-                  : waConfigured
+                  : waStatus === 'connected'
                   ? 'WhatsApp Connected'
+                  : waStatus === 'verification_required'
+                  ? 'Verification Required'
+                  : waStatus === 'token_invalid'
+                  ? 'Token Invalid'
+                  : waStatus === 'connection_failed'
+                  ? 'Connection Failed'
                   : 'WhatsApp Pending Setup'}
               </span>
             )}
@@ -530,7 +540,12 @@ export default function App() {
           {activeTab === 'segments' && verifiedHospital && <SegmentsView admin={admin} />}
           {activeTab === 'templates' && verifiedHospital && canViewTemplates(admin.role) && <TemplatesView admin={admin} />}
           {activeTab === 'campaigns' && verifiedHospital && canViewCampaigns(admin.role) && <CampaignsView admin={admin} />}
-          {activeTab === 'whatsapp_config' && verifiedHospital && canConfigureWhatsapp(admin.role) && <WhatsappConfigView admin={admin} />}
+          {activeTab === 'whatsapp_config' && verifiedHospital && canConfigureWhatsapp(admin.role) && (
+            <WhatsappConfigView
+              admin={admin}
+              onStatusChange={(next) => setWaStatus(next?.connection_status || 'not_configured')}
+            />
+          )}
           {activeTab === 'analytics' && verifiedHospital && canViewAnalytics(admin.role) && <AnalyticsView />}
           {activeTab === 'logs' && verifiedHospital && canViewLogs(admin.role) && <LogsView />}
           {activeTab === 'hospibot' && verifiedHospital && canViewCampaigns(admin.role) && <HospiBotPlaceholderView />}

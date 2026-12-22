@@ -15,6 +15,7 @@ const STATUS_BADGE = {
 export default function PlatformAdminView() {
   const [hospitals, setHospitals] = useState([]);
   const [statusCounts, setStatusCounts] = useState({});
+  const [waHealth, setWaHealth] = useState([]);
   const [filterStatus, setFilterStatus] = useState('');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState(null);
@@ -26,9 +27,13 @@ export default function PlatformAdminView() {
   async function loadHospitals() {
     setError('');
     try {
-      const res = await api.getPlatformHospitals({ status: filterStatus, search });
+      const [res, healthRes] = await Promise.all([
+        api.getPlatformHospitals({ status: filterStatus, search }),
+        api.getPlatformWhatsappHealth().catch(() => ({ hospitals: [] })),
+      ]);
       setHospitals(res.hospitals || []);
       setStatusCounts(res.status_counts || {});
+      setWaHealth(healthRes.hospitals || []);
     } catch (err) {
       setError(err.message);
     }
@@ -285,6 +290,61 @@ export default function PlatformAdminView() {
           </div>
         </section>
       )}
+
+      <section className="card card-flush">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">WhatsApp Integration Health (Metadata Only)</h3>
+            <p className="card-desc">
+              Limited operational health per hospital. Access tokens, App Secrets, patient contacts, and message contents are never exposed here.
+            </p>
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Hospital</th>
+                <th>Configured</th>
+                <th>Connection Status</th>
+                <th>Webhook Setup</th>
+                <th>Last Verification</th>
+                <th>Last Webhook</th>
+              </tr>
+            </thead>
+            <tbody>
+              {waHealth.length === 0 ? (
+                <tr><td colSpan={6} className="table-empty">No hospitals available.</td></tr>
+              ) : (
+                waHealth.map((row) => {
+                  const badgeCls =
+                    row.connection_status === 'connected'
+                      ? 'badge badge-sage'
+                      : row.connection_status === 'verification_required'
+                      ? 'badge badge-ochre'
+                      : row.connection_status === 'not_configured'
+                      ? 'badge badge-neutral'
+                      : 'badge badge-terracotta';
+                  return (
+                    <tr key={row.hospital_id}>
+                      <td className="cell-primary">{row.official_name}</td>
+                      <td>{row.configured ? 'Yes' : 'No'}</td>
+                      <td>
+                        <span className={badgeCls}>
+                          {(row.connection_status || 'not_configured').replaceAll('_', ' ')}
+                        </span>
+                      </td>
+                      <td>{row.webhook_configured ? 'Configured' : 'Incomplete'}</td>
+                      <td>{row.last_validated_at ? new Date(row.last_validated_at).toLocaleString() : 'Never'}</td>
+                      <td>{row.last_webhook_at ? new Date(row.last_webhook_at).toLocaleString() : 'Never'}</td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }

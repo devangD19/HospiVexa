@@ -18,6 +18,7 @@ _SENSITIVE_KEYS = {
     "access_token",
     "secret",
     "app_secret",
+    "webhook_verify_token",
     "otp",
     "otp_code",
     "otp_hash",

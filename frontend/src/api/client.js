@@ -146,6 +146,7 @@ export const api = {
     request(`/api/platform/hospitals/${id}/status`, { method: 'PATCH', body: JSON.stringify(payload) }),
   downloadPlatformDocument: (hospitalId, docId) =>
     request(`/api/platform/hospitals/${hospitalId}/documents/${docId}/download`, { rawResponse: true }),
+  getPlatformWhatsappHealth: () => request('/api/platform/whatsapp-health'),
 
   // Legal Documents
   getLegalDocuments: () => request('/api/legal/documents'),
@@ -262,7 +263,10 @@ export const api = {
   getWhatsappConfig: () => request('/api/whatsapp/config'),
   saveWhatsappConfig: (payload) =>
     request('/api/whatsapp/config', { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteWhatsappConfig: () => request('/api/whatsapp/config', { method: 'DELETE' }),
   validateWhatsappConfig: () => request('/api/whatsapp/config/validate', { method: 'POST' }),
+  sendWhatsappTestMessage: (payload) =>
+    request('/api/whatsapp/config/test-message', { method: 'POST', body: JSON.stringify(payload) }),
   syncWhatsappTemplates: () => request('/api/whatsapp/sync-templates', { method: 'POST' }),
 
   getCampaigns: (params = {}) => {

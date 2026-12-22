@@ -1,6 +1,8 @@
 import hashlib
 import hmac
+import json
 import logging
+import re
 import time
 import uuid
 from flask import current_app, has_app_context
@@ -12,9 +14,18 @@ from database.db import db_cursor
 from services.crypto_service import decrypt_secret, encrypt_secret, is_credential_set
 from services.errors import APIError
 from services.template_service import extract_template_variable_counts
+from services.validation import normalize_phone_number
 
 logger = logging.getLogger(__name__)
 _RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+_API_VERSION_REGEX = re.compile(r"^v\d+\.\d+$")
+_CONNECTION_STATUSES = {
+    "not_configured",
+    "verification_required",
+    "connected",
+    "connection_failed",
+    "token_invalid",
+}
 
 
 def _cfg(name, default=None):
@@ -23,14 +34,92 @@ def _cfg(name, default=None):
     return getattr(Config, name, default)
 
 
+def _derive_connection_status(row):
+    """Return normalized Phase 6 connection status for a hospital config row."""
+    if not row:
+        return "not_configured"
+    has_phone = bool(row.get("phone_number_id"))
+    has_token = is_credential_set(row.get("access_token_encrypted"))
+    if not has_phone or not has_token or not row.get("is_active"):
+        return "not_configured"
+    raw = (row.get("connection_status") or "").strip().lower()
+    if raw in _CONNECTION_STATUSES and raw != "not_configured":
+        return raw
+    val_status = (row.get("last_validation_status") or "").strip().lower()
+    if val_status == "valid":
+        return "connected"
+    if val_status == "token_invalid":
+        return "token_invalid"
+    if val_status in {"invalid", "network_error", "connection_failed"}:
+        return "connection_failed"
+    return "verification_required"
+
+
+def _classify_meta_error(status_code, data):
+    """Translate Meta Graph API error responses into safe, user-friendly messages and status."""
+    err_obj = (data or {}).get("error") or {}
+    code = err_obj.get("code")
+    subcode = err_obj.get("error_subcode")
+    raw_msg = str(err_obj.get("message") or "").strip()
+
+    if status_code == 401 or code == 190:
+        if subcode in {463, 467}:
+            return (
+                "token_invalid",
+                "Access token has expired or been invalidated. Generate a new System User token in Meta Business Manager.",
+            )
+        return (
+            "token_invalid",
+            "Access token is invalid or revoked. Verify the token in Meta Business Manager.",
+        )
+
+    if status_code == 429 or code in {4, 17, 32, 613, 80007}:
+        return (
+            "connection_failed",
+            "Meta API rate limit reached. Wait a few minutes and retry verification.",
+        )
+
+    if status_code == 403 or code in {10, 200, 294}:
+        return (
+            "connection_failed",
+            "Missing Meta API permissions. Ensure the token grants whatsapp_business_management and whatsapp_business_messaging.",
+        )
+
+    if code == 100:
+        lower = raw_msg.lower()
+        if "unsupported get request" in lower or "does not exist" in lower:
+            return (
+                "connection_failed",
+                "Invalid Phone Number ID or WhatsApp Business Account ID, or the token cannot access that resource.",
+            )
+        return (
+            "connection_failed",
+            "Meta rejected the request parameters. Double-check your Phone Number ID, WABA ID, and Graph API version.",
+        )
+
+    safe_detail = raw_msg[:180] if raw_msg else f"HTTP {status_code}"
+    return ("connection_failed", f"Meta verification failed ({safe_detail}).")
+
+
+def _mask_phone(phone):
+    """Mask phone number for safe audit logging (keep last 4 digits only)."""
+    digits = re.sub(r"\D", "", str(phone or ""))
+    if len(digits) <= 4:
+        return "****"
+    return f"***{digits[-4:]}"
+
+
 def get_hospital_whatsapp_status(hospital_id):
     """Return non-secret WhatsApp config metadata strictly for hospital_id (NEVER returns tokens)."""
     with db_cursor() as cur:
         cur.execute(
             """
             SELECT api_version, waba_id, phone_number_id,
+                   display_phone_number, verified_name,
                    access_token_encrypted, app_secret_encrypted, webhook_verify_token_encrypted,
-                   is_active, last_validated_at, last_validation_status, last_validation_message,
+                   is_active, connection_status,
+                   last_validated_at, last_success_at, last_webhook_at,
+                   last_validation_status, last_validation_message,
                    updated_at
             FROM hospital_whatsapp_configs
             WHERE hospital_id = %s
@@ -46,16 +135,22 @@ def get_hospital_whatsapp_status(hospital_id):
             "api_version": _cfg("WHATSAPP_API_VERSION", "v21.0"),
             "waba_id": "",
             "phone_number_id": "",
+            "display_phone_number": None,
+            "verified_name": None,
             "has_phone_number_id": False,
             "has_business_account_id": False,
             "has_access_token": False,
             "has_app_secret": False,
             "has_webhook_verify_token": False,
             "configured": False,
+            "connection_status": "not_configured",
+            "webhook_configured": False,
             "simulated_mode": _is_simulated_mode(),
             "is_active": False,
             "webhook_fail_closed": True,
             "last_validated_at": None,
+            "last_success_at": None,
+            "last_webhook_at": None,
             "last_validation_status": None,
             "last_validation_message": None,
             "webhook_url_path": f"/api/webhooks/whatsapp/{hospital_id}",
@@ -63,21 +158,31 @@ def get_hospital_whatsapp_status(hospital_id):
 
     has_phone = bool(row["phone_number_id"])
     has_token = is_credential_set(row["access_token_encrypted"])
+    has_secret = is_credential_set(row["app_secret_encrypted"])
+    has_verify = is_credential_set(row["webhook_verify_token_encrypted"])
+    conn_status = _derive_connection_status(row)
+
     return {
         "source": "hospital",
         "api_version": row["api_version"] or "v21.0",
         "waba_id": row["waba_id"] or "",
         "phone_number_id": row["phone_number_id"] or "",
+        "display_phone_number": row["display_phone_number"],
+        "verified_name": row["verified_name"],
         "has_phone_number_id": has_phone,
         "has_business_account_id": bool(row["waba_id"]),
         "has_access_token": has_token,
-        "has_app_secret": is_credential_set(row["app_secret_encrypted"]),
-        "has_webhook_verify_token": is_credential_set(row["webhook_verify_token_encrypted"]),
+        "has_app_secret": has_secret,
+        "has_webhook_verify_token": has_verify,
         "configured": bool(has_phone and has_token and row["is_active"]),
+        "connection_status": conn_status,
+        "webhook_configured": bool(has_secret and has_verify),
         "simulated_mode": _is_simulated_mode(),
         "is_active": bool(row["is_active"]),
         "webhook_fail_closed": not bool(_cfg("ALLOW_UNSIGNED_WEBHOOKS", False)) or Config.is_production(),
         "last_validated_at": row["last_validated_at"],
+        "last_success_at": row["last_success_at"],
+        "last_webhook_at": row["last_webhook_at"],
         "last_validation_status": row["last_validation_status"],
         "last_validation_message": row["last_validation_message"],
         "webhook_url_path": f"/api/webhooks/whatsapp/{hospital_id}",
@@ -85,12 +190,20 @@ def get_hospital_whatsapp_status(hospital_id):
 
 
 def upsert_hospital_whatsapp_config(hospital_id, data, updated_by):
-    """Save per-hospital encrypted WhatsApp credentials (never overwrites omitted secret fields)."""
+    """Save per-hospital encrypted WhatsApp credentials (never overwrites omitted secret fields).
+
+    Saving credentials NEVER marks connection_status as 'connected' — explicit API
+    verification is required.
+    """
     with db_cursor() as cur:
         cur.execute("SELECT * FROM hospital_whatsapp_configs WHERE hospital_id = %s", (hospital_id,))
         existing = cur.fetchone()
 
-    api_version = (data.get("api_version") or (existing["api_version"] if existing else "v21.0")).strip()[:20]
+    raw_version = (data.get("api_version") or (existing["api_version"] if existing else "v21.0")).strip()[:20]
+    if not _API_VERSION_REGEX.match(raw_version):
+        raise APIError("Graph API version must follow Meta's format, e.g., v21.0.", 400)
+    api_version = raw_version
+
     waba_id = (
         (data.get("waba_id") or "").strip()[:100] or None
         if "waba_id" in data
@@ -103,9 +216,8 @@ def upsert_hospital_whatsapp_config(hospital_id, data, updated_by):
     )
     is_active = bool(data["is_active"]) if "is_active" in data else (bool(existing["is_active"]) if existing else True)
 
-    access_enc = existing["access_token_encrypted"] if existing else None
-    if data.get("access_token") and str(data["access_token"]).strip():
-        access_enc = encrypt_secret(data["access_token"])
+    token_changed = bool(data.get("access_token") and str(data["access_token"]).strip())
+    access_enc = encrypt_secret(data["access_token"]) if token_changed else (existing["access_token_encrypted"] if existing else None)
 
     secret_enc = existing["app_secret_encrypted"] if existing else None
     if data.get("app_secret") and str(data["app_secret"]).strip():
@@ -114,6 +226,28 @@ def upsert_hospital_whatsapp_config(hospital_id, data, updated_by):
     verify_enc = existing["webhook_verify_token_encrypted"] if existing else None
     if data.get("webhook_verify_token") and str(data["webhook_verify_token"]).strip():
         verify_enc = encrypt_secret(data["webhook_verify_token"])
+
+    core_changed = (
+        existing is None
+        or token_changed
+        or api_version != (existing["api_version"] or "v21.0")
+        or waba_id != existing["waba_id"]
+        or phone_number_id != existing["phone_number_id"]
+    )
+    if core_changed:
+        new_conn_status = "verification_required" if (phone_number_id and is_credential_set(access_enc) and is_active) else "not_configured"
+        new_val_status = "verification_required"
+        new_val_msg = "Credentials saved. Run Verify Connection to confirm Meta Cloud API access."
+        new_display_phone = None
+        new_verified_name = None
+    else:
+        new_conn_status = existing["connection_status"] if existing else "verification_required"
+        if not is_active or not phone_number_id or not is_credential_set(access_enc):
+            new_conn_status = "not_configured"
+        new_val_status = existing["last_validation_status"]
+        new_val_msg = existing["last_validation_message"]
+        new_display_phone = existing["display_phone_number"]
+        new_verified_name = existing["verified_name"]
 
     try:
         with db_cursor(commit=True) as cur:
@@ -135,10 +269,15 @@ def upsert_hospital_whatsapp_config(hospital_id, data, updated_by):
                     SET api_version = %s,
                         waba_id = %s,
                         phone_number_id = %s,
+                        display_phone_number = %s,
+                        verified_name = %s,
                         access_token_encrypted = %s,
                         app_secret_encrypted = %s,
                         webhook_verify_token_encrypted = %s,
                         is_active = %s,
+                        connection_status = %s,
+                        last_validation_status = %s,
+                        last_validation_message = %s,
                         updated_by = %s
                     WHERE hospital_id = %s
                     """,
@@ -146,10 +285,15 @@ def upsert_hospital_whatsapp_config(hospital_id, data, updated_by):
                         api_version,
                         waba_id,
                         phone_number_id,
+                        new_display_phone,
+                        new_verified_name,
                         access_enc,
                         secret_enc,
                         verify_enc,
                         is_active,
+                        new_conn_status,
+                        new_val_status,
+                        new_val_msg,
                         updated_by,
                         hospital_id,
                     ),
@@ -160,8 +304,8 @@ def upsert_hospital_whatsapp_config(hospital_id, data, updated_by):
                     INSERT INTO hospital_whatsapp_configs
                         (hospital_id, api_version, waba_id, phone_number_id,
                          access_token_encrypted, app_secret_encrypted, webhook_verify_token_encrypted,
-                         is_active, updated_by)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                         is_active, connection_status, last_validation_status, last_validation_message, updated_by)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         hospital_id,
@@ -172,6 +316,9 @@ def upsert_hospital_whatsapp_config(hospital_id, data, updated_by):
                         secret_enc,
                         verify_enc,
                         is_active,
+                        new_conn_status,
+                        new_val_status,
+                        new_val_msg,
                         updated_by,
                     ),
                 )
@@ -182,6 +329,17 @@ def upsert_hospital_whatsapp_config(hospital_id, data, updated_by):
         ) from exc
 
     return get_hospital_whatsapp_status(hospital_id)
+
+
+def remove_hospital_whatsapp_config(hospital_id):
+    """Disconnect and delete the hospital's saved WhatsApp Cloud API configuration."""
+    with db_cursor(commit=True) as cur:
+        cur.execute(
+            "DELETE FROM hospital_whatsapp_configs WHERE hospital_id = %s",
+            (hospital_id,),
+        )
+        deleted = cur.rowcount
+    return {"removed": bool(deleted), "config": get_hospital_whatsapp_status(hospital_id)}
 
 
 def get_decrypted_hospital_credentials(hospital_id):
@@ -243,66 +401,277 @@ def _is_simulated_mode():
 
 
 def validate_hospital_whatsapp_config(hospital_id):
-    """Validate WhatsApp configuration WITHOUT sending any real WhatsApp message."""
+    """Verify WhatsApp credentials against Meta Graph API WITHOUT sending any message.
+
+    Marks connection_status = 'connected' ONLY after real Meta API verification succeeds.
+    Never fabricates a connected state in DEMO simulated mode.
+    """
     if _is_simulated_mode():
         return {
             "valid": False,
             "simulated": True,
             "status": "simulated_demo_mode",
+            "connection_status": get_hospital_whatsapp_status(hospital_id)["connection_status"],
             "message": (
                 "DEMO mode is active (SIMULATED_WHATSAPP_DISPATCH=true). "
-                "Real Meta Graph API validation is disabled; campaigns run as simulated sends."
+                "Real Meta Graph API verification is disabled; no connection status was fabricated."
             ),
             "config": get_hospital_whatsapp_status(hospital_id),
         }
 
     creds = get_decrypted_hospital_credentials(hospital_id)
     if creds["source"] != "hospital":
-        raise APIError("Save your hospital's WhatsApp configuration before validating.", 400)
+        raise APIError("Save your hospital's WhatsApp configuration before verifying.", 400)
+
+    timeout = int(_cfg("WHATSAPP_API_TIMEOUT_SECONDS", 15))
+    display_phone_number = None
+    verified_name = None
+    waba_name = None
+    conn_status = "connection_failed"
+    val_status = "invalid"
+    message = ""
 
     if not creds["phone_number_id"] or not creds["access_token"]:
-        status = "incomplete"
-        message = "Phone Number ID and Access Token are required."
+        conn_status = "not_configured"
+        val_status = "incomplete"
+        message = "Phone Number ID and Access Token are required before verifying."
     else:
-        url = f"https://graph.facebook.com/{creds['api_version']}/{creds['phone_number_id']}"
+        headers = {"Authorization": f"Bearer {creds['access_token']}"}
+        phone_url = f"https://graph.facebook.com/{creds['api_version']}/{creds['phone_number_id']}"
         try:
             resp = requests.get(
-                url,
-                headers={"Authorization": f"Bearer {creds['access_token']}"},
+                phone_url,
+                headers=headers,
                 params={"fields": "id,display_phone_number,verified_name"},
-                timeout=int(_cfg("WHATSAPP_API_TIMEOUT_SECONDS", 15)),
+                timeout=timeout,
             )
             data = resp.json() if resp.content else {}
             if resp.status_code == 200 and data.get("id"):
-                status = "valid"
-                name = data.get("verified_name") or data.get("display_phone_number") or data.get("id")
-                message = f"Verified read-only connection to Meta phone number: {name}"
+                display_phone_number = (data.get("display_phone_number") or "")[:40] or None
+                verified_name = (data.get("verified_name") or "")[:160] or None
+                # Also verify WABA access when WABA ID is configured
+                if creds["waba_id"]:
+                    waba_url = f"https://graph.facebook.com/{creds['api_version']}/{creds['waba_id']}"
+                    waba_resp = requests.get(
+                        waba_url,
+                        headers=headers,
+                        params={"fields": "id,name"},
+                        timeout=timeout,
+                    )
+                    waba_data = waba_resp.json() if waba_resp.content else {}
+                    if waba_resp.status_code == 200 and waba_data.get("id"):
+                        waba_name = waba_data.get("name") or waba_data.get("id")
+                        conn_status = "connected"
+                        val_status = "valid"
+                        label = verified_name or display_phone_number or data.get("id")
+                        message = f"Connected to Meta WhatsApp phone '{label}' (WABA: {waba_name})."
+                    else:
+                        conn_status, message = _classify_meta_error(waba_resp.status_code, waba_data)
+                        val_status = conn_status
+                        message = f"Phone verified, but WABA check failed: {message}"
+                else:
+                    conn_status = "connected"
+                    val_status = "valid"
+                    label = verified_name or display_phone_number or data.get("id")
+                    message = f"Connected to Meta WhatsApp phone '{label}'. Add WABA ID to enable template sync."
             else:
-                status = "invalid"
-                err = data.get("error", {}).get("message") or f"Meta API returned HTTP {resp.status_code}"
-                message = f"Meta validation failed: {err}"
-        except requests.RequestException as exc:
-            status = "network_error"
-            message = f"Could not reach Meta Graph API: {exc}"
+                conn_status, message = _classify_meta_error(resp.status_code, data)
+                val_status = conn_status
+        except requests.RequestException:
+            conn_status = "connection_failed"
+            val_status = "network_error"
+            message = "Could not reach Meta Graph API. Check internet connectivity or retry shortly."
 
     with db_cursor(commit=True) as cur:
         cur.execute(
             """
             UPDATE hospital_whatsapp_configs
-            SET last_validated_at = UTC_TIMESTAMP(),
+            SET connection_status = %s,
+                display_phone_number = COALESCE(%s, display_phone_number),
+                verified_name = COALESCE(%s, verified_name),
+                last_validated_at = UTC_TIMESTAMP(),
+                last_success_at = IF(%s = 'connected', UTC_TIMESTAMP(), last_success_at),
                 last_validation_status = %s,
                 last_validation_message = %s
             WHERE hospital_id = %s
             """,
-            (status, message[:500], hospital_id),
+            (
+                conn_status,
+                display_phone_number if conn_status == "connected" else None,
+                verified_name if conn_status == "connected" else None,
+                conn_status,
+                val_status,
+                message[:500],
+                hospital_id,
+            ),
         )
 
     return {
-        "valid": status == "valid",
-        "status": status,
+        "valid": conn_status == "connected",
+        "status": val_status,
+        "connection_status": conn_status,
         "message": message,
+        "metadata": {
+            "display_phone_number": display_phone_number,
+            "verified_name": verified_name,
+            "waba_name": waba_name,
+        },
         "config": get_hospital_whatsapp_status(hospital_id),
     }
+
+
+def send_test_whatsapp_message(
+    hospital_id,
+    to_phone,
+    template_name="hello_world",
+    language_code="en_US",
+    body_parameters=None,
+):
+    """Send a controlled test template message strictly using hospital_id's verified credentials.
+
+    Never fabricates delivery in DEMO mode and never claims sent if Meta rejected.
+    """
+    normalized_phone = normalize_phone_number(to_phone)
+    clean_template = (template_name or "hello_world").strip()
+    clean_lang = (language_code or "en_US").strip()
+
+    if _is_simulated_mode():
+        return {
+            "success": False,
+            "simulated": True,
+            "sent_via_meta": False,
+            "recipient_masked": _mask_phone(normalized_phone),
+            "message": (
+                "DEMO mode is active — no real WhatsApp test message was sent. "
+                "Disable SIMULATED_WHATSAPP_DISPATCH with live Meta credentials to test real delivery."
+            ),
+        }
+
+    status = get_hospital_whatsapp_status(hospital_id)
+    if not status["configured"]:
+        raise APIError(
+            "Configure and enable your hospital's WhatsApp credentials before sending a test message.",
+            400,
+        )
+    if status["connection_status"] != "connected":
+        raise APIError(
+            "Verify your WhatsApp connection first (status must be Connected) before sending a test message.",
+            400,
+        )
+
+    result = send_template_message(
+        to_phone=normalized_phone,
+        template_name=clean_template,
+        language_code=clean_lang,
+        body_parameters=body_parameters or [],
+        hospital_id=hospital_id,
+        max_retries=0,
+    )
+
+    # Record safe outbound test log without exposing tokens or secrets
+    safe_log = {
+        "template_name": clean_template,
+        "language_code": clean_lang,
+        "recipient_masked": _mask_phone(normalized_phone),
+        "success": bool(result.get("success")),
+        "error_code": result.get("error_code"),
+        "error_message": result.get("error_message"),
+    }
+    with db_cursor(commit=True) as cur:
+        cur.execute(
+            """
+            INSERT INTO message_logs
+                (hospital_id, whatsapp_message_id, direction, event_type, status, payload_json)
+            VALUES (%s, %s, 'outbound', 'test_message', %s, %s)
+            """,
+            (
+                hospital_id,
+                result.get("message_id"),
+                "sent" if result.get("success") else "failed",
+                json.dumps(safe_log),
+            ),
+        )
+        if result.get("success"):
+            cur.execute(
+                "UPDATE hospital_whatsapp_configs SET last_success_at = UTC_TIMESTAMP() WHERE hospital_id = %s",
+                (hospital_id,),
+            )
+
+    if result.get("success"):
+        return {
+            "success": True,
+            "simulated": False,
+            "sent_via_meta": True,
+            "message_id": result.get("message_id"),
+            "recipient_masked": _mask_phone(normalized_phone),
+            "message": "Test message accepted by Meta Cloud API. Actual delivery/read status will arrive via webhook.",
+        }
+
+    return {
+        "success": False,
+        "simulated": False,
+        "sent_via_meta": False,
+        "error_code": result.get("error_code"),
+        "recipient_masked": _mask_phone(normalized_phone),
+        "message": result.get("error_message") or "Meta rejected the test message.",
+    }
+
+
+def record_webhook_activity(hospital_id):
+    """Record latest verified webhook receipt timestamp for a hospital."""
+    if hospital_id is None:
+        return
+    with db_cursor(commit=True) as cur:
+        cur.execute(
+            "UPDATE hospital_whatsapp_configs SET last_webhook_at = UTC_TIMESTAMP() WHERE hospital_id = %s",
+            (int(hospital_id),),
+        )
+
+
+def get_platform_whatsapp_health():
+    """Return limited integration health for Platform Admin (NO tokens, secrets, contacts, or messages)."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT h.id AS hospital_id,
+                   h.official_name,
+                   h.verification_status,
+                   c.is_active,
+                   c.phone_number_id,
+                   c.access_token_encrypted,
+                   c.app_secret_encrypted,
+                   c.webhook_verify_token_encrypted,
+                   c.connection_status,
+                   c.last_validation_status,
+                   c.last_validated_at,
+                   c.last_success_at,
+                   c.last_webhook_at
+            FROM hospitals h
+            LEFT JOIN hospital_whatsapp_configs c ON c.hospital_id = h.id
+            ORDER BY h.official_name ASC
+            """
+        )
+        rows = cur.fetchall()
+
+    results = []
+    for row in rows:
+        has_config = bool(row["phone_number_id"] and is_credential_set(row["access_token_encrypted"]) and row["is_active"])
+        conn_status = _derive_connection_status(row) if row["phone_number_id"] or row["access_token_encrypted"] else "not_configured"
+        results.append({
+            "hospital_id": row["hospital_id"],
+            "official_name": row["official_name"],
+            "hospital_status": row["verification_status"],
+            "configured": has_config,
+            "webhook_configured": bool(
+                is_credential_set(row["app_secret_encrypted"])
+                and is_credential_set(row["webhook_verify_token_encrypted"])
+            ),
+            "connection_status": conn_status,
+            "last_validated_at": row["last_validated_at"],
+            "last_success_at": row["last_success_at"],
+            "last_webhook_at": row["last_webhook_at"],
+        })
+    return results
 
 
 def format_whatsapp_recipient(phone_number):
@@ -510,8 +879,21 @@ def sync_templates_from_meta(hospital_id, admin_id):
         raise APIError(f"Failed to contact Meta Graph API: {exc}", 502) from exc
 
     if response.status_code != 200:
-        err_msg = data.get("error", {}).get("message") or f"Meta API returned HTTP {response.status_code}"
-        raise APIError(f"Meta template sync failed: {err_msg}", 502)
+        conn_status, friendly = _classify_meta_error(response.status_code, data)
+        if conn_status == "token_invalid":
+            with db_cursor(commit=True) as cur:
+                cur.execute(
+                    """
+                    UPDATE hospital_whatsapp_configs
+                    SET connection_status = 'token_invalid',
+                        last_validation_status = 'token_invalid',
+                        last_validation_message = %s
+                    WHERE hospital_id = %s
+                    """,
+                    (friendly[:500], hospital_id),
+                )
+        http_code = 429 if response.status_code == 429 else 502
+        raise APIError(f"Meta template sync failed: {friendly}", http_code)
 
     synced_count = 0
     with db_cursor(commit=True) as cur:

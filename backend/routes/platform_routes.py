@@ -9,6 +9,7 @@ from services.hospital_service import (
     list_hospitals_for_platform,
     update_hospital_verification_status,
 )
+from services.whatsapp_service import get_platform_whatsapp_health
 
 platform_bp = Blueprint("platform", __name__, url_prefix="/api/platform")
 
@@ -79,3 +80,10 @@ def platform_download_document(hospital_id, doc_id):
     )
     resp.headers["X-Content-Type-Options"] = "nosniff"
     return resp
+
+
+@platform_bp.route("/whatsapp-health", methods=["GET"])
+@require_platform_admin()
+def platform_whatsapp_health():
+    """Return limited WhatsApp integration health per hospital (NO tokens, secrets, or contacts)."""
+    return jsonify({"hospitals": get_platform_whatsapp_health()}), 200

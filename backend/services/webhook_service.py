@@ -1,9 +1,12 @@
+import hashlib
 import json
+from mysql.connector import IntegrityError
 from config.settings import Config
 from database.db import db_cursor
 from services.campaign_service import refresh_campaign_counters
 from services.patient_service import log_consent_change
 from services.validation import normalize_phone_number
+from services.whatsapp_service import record_webhook_activity
 
 # Monotonic delivery progress ranks. 'failed' is handled explicitly so late
 # webhooks never downgrade 'delivered'/'read' and late 'sent' never overwrites 'failed'.
@@ -31,31 +34,73 @@ def should_apply_status_transition(current_status, incoming_status):
     )
 
 
-def process_status_event(status_obj):
+def _make_event_key(prefix, raw_id, obj):
+    """Build deterministic SHA-256 idempotency key for a webhook event."""
+    if raw_id:
+        basis = f"{prefix}:{raw_id}"
+    else:
+        basis = f"{prefix}:{json.dumps(obj, sort_keys=True, default=str)}"
+    return hashlib.sha256(basis.encode("utf-8")).hexdigest()
+
+
+def _claim_webhook_event(hospital_id, event_key, event_type):
+    """Insert event_key into webhook_events; return False if already processed (idempotent)."""
+    try:
+        with db_cursor(commit=True) as cur:
+            cur.execute(
+                """
+                INSERT INTO webhook_events (hospital_id, event_key, event_type)
+                VALUES (%s, %s, %s)
+                """,
+                (hospital_id, event_key, event_type),
+            )
+        return True
+    except IntegrityError:
+        return False
+
+
+def process_status_event(status_obj, scoped_hospital_id=None):
     """Update recipient delivery status and campaign totals from a Meta status webhook."""
     wamid = status_obj.get("id")
     new_status = (status_obj.get("status") or "").strip().lower()
     if not wamid or new_status not in {"sent", "delivered", "read", "failed"}:
-        return False
+        return "ignored"
+
+    ts = str(status_obj.get("timestamp") or "")
+    event_key = _make_event_key("status", f"{wamid}:{new_status}:{ts}", status_obj)
+    if not _claim_webhook_event(scoped_hospital_id, event_key, "status"):
+        return "duplicate"
 
     errors = status_obj.get("errors") or []
     error_code = str(errors[0].get("code")) if errors else None
     error_message = (errors[0].get("title") or errors[0].get("message")) if errors else None
 
     with db_cursor(commit=True) as cur:
-        cur.execute(
-            """
-            SELECT cr.id, cr.campaign_id, cr.patient_id, cr.delivery_status, c.hospital_id
-            FROM campaign_recipients cr
-            JOIN campaigns c ON cr.campaign_id = c.id
-            WHERE cr.whatsapp_message_id = %s
-            LIMIT 1
-            """,
-            (wamid,),
-        )
+        if scoped_hospital_id is not None:
+            cur.execute(
+                """
+                SELECT cr.id, cr.campaign_id, cr.patient_id, cr.delivery_status, c.hospital_id
+                FROM campaign_recipients cr
+                JOIN campaigns c ON cr.campaign_id = c.id
+                WHERE cr.whatsapp_message_id = %s AND c.hospital_id = %s
+                LIMIT 1
+                """,
+                (wamid, scoped_hospital_id),
+            )
+        else:
+            cur.execute(
+                """
+                SELECT cr.id, cr.campaign_id, cr.patient_id, cr.delivery_status, c.hospital_id
+                FROM campaign_recipients cr
+                JOIN campaigns c ON cr.campaign_id = c.id
+                WHERE cr.whatsapp_message_id = %s
+                LIMIT 1
+                """,
+                (wamid,),
+            )
         recipient = cur.fetchone()
 
-        hospital_id = recipient["hospital_id"] if recipient else None
+        hospital_id = recipient["hospital_id"] if recipient else scoped_hospital_id
         campaign_id = recipient["campaign_id"] if recipient else None
         recipient_id = recipient["id"] if recipient else None
         patient_id = recipient["patient_id"] if recipient else None
@@ -104,7 +149,7 @@ def process_status_event(status_obj):
                 json.dumps(status_obj),
             ),
         )
-    return True
+    return "processed"
 
 
 def process_inbound_message(message_obj, scoped_hospital_id=None):
@@ -116,6 +161,10 @@ def process_inbound_message(message_obj, scoped_hospital_id=None):
     raw_from = message_obj.get("from", "")
     text_body = ((message_obj.get("text") or {}).get("body") or "").strip()
     wamid = message_obj.get("id")
+
+    event_key = _make_event_key("inbound", wamid, message_obj)
+    if not _claim_webhook_event(scoped_hospital_id, event_key, "message"):
+        return {"patient_id": None, "event_type": "duplicate", "duplicate": True}
 
     try:
         normalized_phone = normalize_phone_number(raw_from)
@@ -205,23 +254,34 @@ def process_inbound_message(message_obj, scoped_hospital_id=None):
 
 
 def process_whatsapp_webhook_payload(payload, scoped_hospital_id=None):
-    """Parse Meta WhatsApp Cloud API webhook notification envelope."""
+    """Parse Meta WhatsApp Cloud API webhook notification envelope idempotently."""
     statuses_processed = 0
     messages_processed = 0
+    duplicates_skipped = 0
 
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
             value = change.get("value", {})
             for status_obj in value.get("statuses", []):
-                if process_status_event(status_obj):
+                outcome = process_status_event(status_obj, scoped_hospital_id=scoped_hospital_id)
+                if outcome == "processed":
                     statuses_processed += 1
+                elif outcome == "duplicate":
+                    duplicates_skipped += 1
             for message_obj in value.get("messages", []):
-                process_inbound_message(message_obj, scoped_hospital_id=scoped_hospital_id)
-                messages_processed += 1
+                outcome = process_inbound_message(message_obj, scoped_hospital_id=scoped_hospital_id)
+                if outcome.get("duplicate"):
+                    duplicates_skipped += 1
+                else:
+                    messages_processed += 1
+
+    if scoped_hospital_id is not None and (statuses_processed or messages_processed or duplicates_skipped):
+        record_webhook_activity(scoped_hospital_id)
 
     return {
         "statuses_processed": statuses_processed,
         "messages_processed": messages_processed,
+        "duplicates_skipped": duplicates_skipped,
     }
 
 
