@@ -276,6 +276,8 @@ export const api = {
     return request(`/api/campaigns${query ? `?${query}` : ''}`);
   },
   getCampaign: (id) => request(`/api/campaigns/${id}`),
+  previewCampaignAudience: (payload) =>
+    request('/api/campaigns/preview-audience', { method: 'POST', body: JSON.stringify(payload) }),
   createCampaign: (payload) =>
     request('/api/campaigns', { method: 'POST', body: JSON.stringify(payload) }),
   updateCampaign: (id, payload) =>
@@ -284,7 +286,16 @@ export const api = {
   previewCampaign: (id) => request(`/api/campaigns/${id}/preview`),
   approveCampaign: (id) => request(`/api/campaigns/${id}/approve`, { method: 'POST' }),
   sendCampaign: (id) => request(`/api/campaigns/${id}/send`, { method: 'POST' }),
+  pauseCampaign: (id) => request(`/api/campaigns/${id}/pause`, { method: 'POST' }),
+  resumeCampaign: (id) => request(`/api/campaigns/${id}/resume`, { method: 'POST' }),
   cancelCampaign: (id) => request(`/api/campaigns/${id}/cancel`, { method: 'POST' }),
+  retryCampaignFailed: (id, recipientIds = null) =>
+    request(`/api/campaigns/${id}/retry-failed`, {
+      method: 'POST',
+      body: JSON.stringify(recipientIds ? { recipient_ids: recipientIds } : {}),
+    }),
+  archiveCampaign: (id) => request(`/api/campaigns/${id}/archive`, { method: 'POST' }),
+  restoreCampaign: (id) => request(`/api/campaigns/${id}/restore`, { method: 'POST' }),
   deleteCampaign: (id) => request(`/api/campaigns/${id}`, { method: 'DELETE' }),
   runScheduledCampaigns: () => request('/api/campaigns/run-scheduled', { method: 'POST' }),
 

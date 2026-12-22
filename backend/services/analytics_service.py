@@ -136,12 +136,14 @@ def get_campaign_analytics(hospital_id, campaign_id):
     delivered = int(campaign["delivered_count"] or 0)
     read = int(campaign["read_count"] or 0)
     sent = int(campaign["sent_count"] or 0)
+    failed = int(campaign["failed_count"] or 0)
 
     return {
         "campaign": campaign,
         "status_breakdown": breakdown,
         "delivery_rate": compute_rate(delivered, sent),
         "read_rate": compute_rate(read, max(delivered, read, sent)),
+        "failure_rate": compute_rate(failed, sent + failed),
     }
 
 

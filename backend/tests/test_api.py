@@ -464,7 +464,7 @@ class HospitalCampaignAPITestCase(unittest.TestCase):
                 "name": "Suite Cardiology Reminder",
                 "template_id": tpl["id"],
                 "patient_ids": [p1_id, p2["id"]],
-                "scheduled_at": "2026-01-01T08:00:00Z",
+                "scheduled_at": "2030-01-01T08:00:00Z",
                 "template_variables": {"header": {"1": "{{patient.department}}"}, "body": {"1": "{{patient.full_name}}", "2": "{{patient.department}}"}},
             },
         )

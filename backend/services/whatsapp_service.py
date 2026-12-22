@@ -796,6 +796,23 @@ def send_template_message(
         try:
             response = requests.post(url, json=payload, headers=headers, timeout=timeout)
             resp_data = response.json() if response.content else {}
+        except requests.ReadTimeout:
+            # Ambiguous outcome: request left client and may have been accepted by Meta.
+            # NEVER blindly retry to avoid duplicate WhatsApp messages!
+            return {
+                "success": False,
+                "configured": True,
+                "permanent": False,
+                "ambiguous": True,
+                "attempts": attempts,
+                "message_id": None,
+                "error_code": "AMBIGUOUS_TIMEOUT",
+                "error_message": (
+                    "Read timeout waiting for Meta Cloud API response. The message may already have been accepted; "
+                    "verify delivery logs before retrying to avoid duplicates."
+                ),
+                "payload": payload,
+            }
         except requests.RequestException as exc:
             last_error = ("NETWORK_ERROR", f"Failed to reach Meta WhatsApp Cloud API: {exc}", {})
             permanent = False
@@ -806,6 +823,7 @@ def send_template_message(
                 "success": False,
                 "configured": True,
                 "permanent": False,
+                "ambiguous": False,
                 "attempts": attempts,
                 "message_id": None,
                 "error_code": last_error[0],
