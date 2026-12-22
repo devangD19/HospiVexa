@@ -2,11 +2,11 @@ export const ROLE_LABELS = {
   super_admin: 'Platform Admin',
   admin: 'Hospital Admin',
   campaign_manager: 'Campaign Manager',
-  staff: 'Viewer / Staff',
+  staff: 'Hospital Staff',
 };
 
 export function getRoleLabel(role) {
-  return ROLE_LABELS[role] || role || 'Viewer / Staff';
+  return ROLE_LABELS[role] || role || 'Hospital Staff';
 }
 
 export function isPlatformAdmin(user) {
@@ -29,6 +29,18 @@ export function isAdminRole(role) {
 }
 
 export function canEditPatients(role) {
+  return role === 'admin' || role === 'campaign_manager' || role === 'staff';
+}
+
+export function canImportPatients(role) {
+  return role === 'admin' || role === 'campaign_manager';
+}
+
+export function canManageOptIn(role) {
+  return role === 'admin' || role === 'staff';
+}
+
+export function canViewTemplates(role) {
   return role === 'admin' || role === 'campaign_manager';
 }
 
@@ -36,11 +48,27 @@ export function canEditTemplates(role) {
   return role === 'admin' || role === 'campaign_manager';
 }
 
+export function canViewCampaigns(role) {
+  return role === 'admin' || role === 'campaign_manager';
+}
+
 export function canManageCampaigns(role) {
   return role === 'admin' || role === 'campaign_manager';
 }
 
-export function canManageOptIn(role) {
+export function canViewAnalytics(role) {
+  return role === 'admin' || role === 'campaign_manager';
+}
+
+export function canViewLogs(role) {
+  return role === 'admin' || role === 'campaign_manager';
+}
+
+export function canConfigureWhatsapp(role) {
+  return role === 'admin';
+}
+
+export function canManageHospitalProfile(role) {
   return role === 'admin';
 }
 

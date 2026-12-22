@@ -272,8 +272,8 @@ def create_patient(hospital_id, data, admin_id, actor_role="admin"):
     tag_list = parse_tags_list(data.get("tags"))
     tags_str = ";".join(tag_list)[:255] or None
     consent_status = validate_consent_status(data.get("consent_status"), default=DEFAULT_CONSENT_STATUS)
-    if actor_role not in {"super_admin", "admin"} and consent_status == "opted_in":
-        raise APIError("Only Super Admin or Hospital Admin can set patient consent to opted_in.", 403)
+    if actor_role not in {"super_admin", "admin", "staff"} and consent_status == "opted_in":
+        raise APIError("Only Hospital Admin or Hospital Staff can record patient opt-in consent.", 403)
     opt_out_reason = (data.get("opt_out_reason") or "").strip()[:255] or None
     notes = (data.get("notes") or "").strip()[:500] or None
 
@@ -437,8 +437,8 @@ def update_patient(hospital_id, patient_id, data, admin_id, actor_role="admin"):
         else existing["consent_status"]
     )
     consent_changed = new_consent != existing["consent_status"]
-    if consent_changed and actor_role not in {"super_admin", "admin"} and new_consent == "opted_in":
-        raise APIError("Only Super Admin or Hospital Admin can opt a patient back in.", 403)
+    if consent_changed and actor_role not in {"super_admin", "admin", "staff"} and new_consent == "opted_in":
+        raise APIError("Only Hospital Admin or Hospital Staff can record patient opt-in consent.", 403)
 
     opt_out_reason = (
         (data.get("opt_out_reason") or "").strip()[:255] or None
@@ -526,8 +526,10 @@ def update_patient_consent(hospital_id, patient_id, consent_status, reason, admi
     """Update only consent status and append to consent_audit_logs."""
     existing = get_patient_by_id(hospital_id, patient_id)
     new_consent = validate_consent_status(consent_status)
-    if actor_role not in {"super_admin", "admin"} and new_consent == "opted_in" and existing["consent_status"] != "opted_in":
-        raise APIError("Only Super Admin or Hospital Admin can set patient consent to opted_in.", 403)
+    if actor_role not in {"super_admin", "admin", "staff"} and new_consent == "opted_in" and existing["consent_status"] != "opted_in":
+        raise APIError("Only Hospital Admin or Hospital Staff can record patient opt-in consent.", 403)
+    allowed_ui_sources = {"admin_ui", "api", "csv_import"}
+    clean_source = source if source in allowed_ui_sources else "admin_ui"
     clean_reason = (reason or "").strip()[:255] or None
 
     with db_cursor(commit=True) as cur:
@@ -546,7 +548,7 @@ def update_patient_consent(hospital_id, patient_id, consent_status, reason, admi
             patient_id=patient_id,
             previous_status=existing["consent_status"],
             new_status=new_consent,
-            source=source,
+            source=clean_source,
             reason=clean_reason,
             changed_by=admin_id,
             hospital_id=hospital_id,

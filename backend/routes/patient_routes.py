@@ -72,7 +72,7 @@ def download_patients_csv():
 
 
 @patient_bp.route("", methods=["POST"])
-@require_hospital_access(roles=["admin", "campaign_manager"])
+@require_hospital_access(roles=["admin", "campaign_manager", "staff"])
 def add_patient():
     """Create a new patient contact (consent defaults to 'pending')."""
     data = request.get_json(silent=True)
@@ -82,6 +82,14 @@ def add_patient():
         data,
         admin_id=g.current_admin["id"],
         actor_role=g.current_admin["role"],
+    )
+    log_admin_action(
+        g.current_admin["id"],
+        "patient.created",
+        resource_type="patient",
+        resource_id=patient["id"],
+        hospital_id=g.hospital_id,
+        details={"hospital_id": g.hospital_id, "consent_status": patient["consent_status"]},
     )
     return jsonify({"message": "Patient contact created.", "patient": patient}), 201
 
@@ -96,7 +104,7 @@ def get_patient(patient_id):
 
 
 @patient_bp.route("/<int:patient_id>", methods=["PUT"])
-@require_hospital_access(roles=["admin", "campaign_manager"])
+@require_hospital_access(roles=["admin", "campaign_manager", "staff"])
 def edit_patient(patient_id):
     """Update a patient contact."""
     data = request.get_json(silent=True)
@@ -109,13 +117,21 @@ def edit_patient(patient_id):
         admin_id=g.current_admin["id"],
         actor_role=g.current_admin["role"],
     )
+    log_admin_action(
+        g.current_admin["id"],
+        "patient.updated",
+        resource_type="patient",
+        resource_id=patient_id,
+        hospital_id=g.hospital_id,
+        details={"hospital_id": g.hospital_id, "consent_status": patient["consent_status"]},
+    )
     return jsonify({"message": "Patient contact updated.", "patient": patient}), 200
 
 
 @patient_bp.route("/<int:patient_id>/consent", methods=["PATCH"])
 @require_hospital_access()
 def patch_consent(patient_id):
-    """Update patient opt-in / opt-out consent status (non-admins may only opt out or mark pending)."""
+    """Update patient consent status with full audit history (Hospital Admin & Staff may record opt-in)."""
     data = request.get_json(silent=True)
     validate_required_fields(data, ["consent_status"])
     patient = update_patient_consent(
@@ -124,6 +140,7 @@ def patch_consent(patient_id):
         consent_status=data["consent_status"],
         reason=data.get("reason"),
         admin_id=g.current_admin["id"],
+        source=(data.get("source") or "admin_ui").strip().lower(),
         actor_role=g.current_admin["role"],
     )
     log_admin_action(
@@ -131,6 +148,7 @@ def patch_consent(patient_id):
         "patient.consent_updated",
         resource_type="patient",
         resource_id=patient_id,
+        hospital_id=g.hospital_id,
         details={"new_status": patient["consent_status"], "hospital_id": g.hospital_id},
     )
     return jsonify({"message": "Patient consent updated.", "patient": patient}), 200

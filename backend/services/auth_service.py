@@ -13,7 +13,7 @@ ROLE_LABELS = {
     "super_admin": "Platform Admin",
     "admin": "Hospital Admin",
     "campaign_manager": "Campaign Manager",
-    "staff": "Viewer / Staff",
+    "staff": "Hospital Staff",
 }
 ALLOWED_ROLES = set(ROLE_LABELS.keys())
 HOSPITAL_ROLES = {"admin", "campaign_manager", "staff"}

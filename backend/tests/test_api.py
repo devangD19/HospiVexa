@@ -228,7 +228,7 @@ class HospitalCampaignAPITestCase(unittest.TestCase):
             ("suite_super@hospital.local", "StrongPassword123!", "super_admin", "Platform Admin"),
             ("suite_admin@hospital.local", "Strong@Password1!", "admin", "Hospital Admin"),
             ("cm@hospital.local", "StrongPassword123!", "campaign_manager", "Campaign Manager"),
-            ("staff@hospital.local", "StrongPassword123!", "staff", "Viewer / Staff"),
+            ("staff@hospital.local", "StrongPassword123!", "staff", "Hospital Staff"),
         ]:
             login_res = self.client.post("/api/auth/login", json={"email": email, "password": pwd})
             self.assertEqual(login_res.status_code, 200)
@@ -257,16 +257,23 @@ class HospitalCampaignAPITestCase(unittest.TestCase):
         staff_login = self.client.post("/api/auth/login", json={"email": "staff@hospital.local", "password": "StrongPassword123!"})
         staff_headers = {"Authorization": f"Bearer {staff_login.get_json()['access_token']}"}
 
-        # Viewer / Staff: read allowed, mutations blocked
+        # Hospital Staff: read, add, update, and record patient consent allowed; delete/staff-mgmt/campaigns blocked
         self.assertEqual(self.client.get("/api/patients", headers=staff_headers).status_code, 200)
+        staff_p = self.client.post(
+            "/api/patients",
+            headers=staff_headers,
+            json={"full_name": "Staff Added", "phone_number": "9811111199"},
+        )
+        self.assertEqual(staff_p.status_code, 201)
+        staff_pid = staff_p.get_json()["patient"]["id"]
         self.assertEqual(
-            self.client.post("/api/patients", headers=staff_headers, json={"full_name": "Blocked", "phone_number": "9811111111"}).status_code,
+            self.client.delete(f"/api/patients/{staff_pid}", headers=staff_headers).status_code,
             403,
         )
         self.assertEqual(self.client.get("/api/auth/admins", headers=staff_headers).status_code, 403)
         self.assertEqual(self.client.get("/api/auth/admins", headers=cm_headers).status_code, 403)
 
-        # Campaign Manager: pending patient allowed, opt-in blocked
+        # Campaign Manager: pending patient allowed, opt-in bypass blocked
         self.assertEqual(
             self.client.post(
                 "/api/patients",
@@ -288,16 +295,16 @@ class HospitalCampaignAPITestCase(unittest.TestCase):
             200,
         )
         self.assertEqual(
-            self.client.patch(f"/api/patients/{pid}/consent", headers=staff_headers, json={"consent_status": "opted_in"}).status_code,
-            403,
+            self.client.patch(f"/api/patients/{pid}/consent", headers=staff_headers, json={"consent_status": "opted_in", "reason": "Patient signed desk form"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.patch(f"/api/patients/{pid}/consent", headers=cm_headers, json={"consent_status": "opted_out"}).status_code,
+            200,
         )
         self.assertEqual(
             self.client.patch(f"/api/patients/{pid}/consent", headers=cm_headers, json={"consent_status": "opted_in"}).status_code,
             403,
-        )
-        self.assertEqual(
-            self.client.patch(f"/api/patients/{pid}/consent", headers=self.headers, json={"consent_status": "opted_in"}).status_code,
-            200,
         )
 
         # Platform Admin CANNOT access hospital patient/template/campaign data

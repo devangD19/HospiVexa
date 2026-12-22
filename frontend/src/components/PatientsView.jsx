@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
-import { canDeleteRecords, canEditPatients, canManageOptIn as roleCanManageOptIn } from '../utils/roles';
+import { canDeleteRecords, canEditPatients, canImportPatients, canManageOptIn as roleCanManageOptIn } from '../utils/roles';
 import { IconAlert, IconCheckCircle } from './Icons';
 
 const EMPTY_FORM = {
@@ -68,6 +68,7 @@ export default function PatientsView({ admin }) {
   const [notice, setNotice] = useState('');
 
   const canEdit = canEditPatients(admin?.role);
+  const canImport = canImportPatients(admin?.role);
   const canManageOptIn = roleCanManageOptIn(admin?.role);
   const canArchive = canDeleteRecords(admin?.role);
 
@@ -416,7 +417,7 @@ export default function PatientsView({ admin }) {
         </div>
       </section>
 
-      {canEdit && (
+      {canImport && (
         <section className="card">
           <div className="card-header" style={{ marginBottom: 12 }}>
             <div>

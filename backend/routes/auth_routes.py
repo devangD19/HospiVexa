@@ -550,6 +550,7 @@ def register_admin():
                 email_verified = True
 
         password_hash = hash_password(data["password"])
+        raw_mobile = str(data.get("mobile_number") or "").strip()[:25] or None
 
         cur.execute("SELECT id FROM admins WHERE email = %s", (email,))
         if cur.fetchone():
@@ -558,10 +559,10 @@ def register_admin():
         try:
             cur.execute(
                 """
-                INSERT INTO admins (hospital_id, full_name, email, password_hash, role, is_active, email_verified, token_version)
-                VALUES (%s, %s, %s, %s, %s, TRUE, %s, 1)
+                INSERT INTO admins (hospital_id, full_name, email, mobile_number, password_hash, role, is_active, email_verified, token_version)
+                VALUES (%s, %s, %s, %s, %s, %s, TRUE, %s, 1)
                 """,
-                (target_hospital_id, full_name, email, password_hash, role, email_verified),
+                (target_hospital_id, full_name, email, raw_mobile, password_hash, role, email_verified),
             )
             new_id = cur.lastrowid
             conn.commit()
@@ -814,17 +815,32 @@ def update_admin(target_id):
     if target_id == actor["id"] and (not new_active or new_role != actor["role"]):
         raise APIError("You cannot deactivate or demote your own account.", 400)
 
+    new_full_name = (
+        str(data.get("full_name") or "").strip()[:120]
+        if "full_name" in data
+        else target["full_name"]
+    )
+    if not new_full_name:
+        raise APIError("full_name cannot be empty.", 400)
+    new_mobile = (
+        (str(data.get("mobile_number") or "").strip()[:25] or None)
+        if "mobile_number" in data
+        else target.get("mobile_number")
+    )
+
     bump_tv = 1 if (not new_active or new_role != target["role"]) else 0
     with db_cursor(commit=True) as cur:
         cur.execute(
             """
             UPDATE admins
-            SET role = %s,
+            SET full_name = %s,
+                mobile_number = %s,
+                role = %s,
                 is_active = %s,
                 token_version = token_version + %s
             WHERE id = %s
             """,
-            (new_role, new_active, bump_tv, target_id),
+            (new_full_name, new_mobile, new_role, new_active, bump_tv, target_id),
         )
 
     log_admin_action(
@@ -832,12 +848,14 @@ def update_admin(target_id):
         "admin.updated",
         resource_type="admin",
         resource_id=target_id,
+        hospital_id=target.get("hospital_id"),
         details={
             "hospital_id": target.get("hospital_id"),
             "previous_role": target["role"],
             "new_role": new_role,
             "previous_active": bool(target["is_active"]),
             "new_active": new_active,
+            "profile_fields_updated": ("full_name" in data or "mobile_number" in data),
         },
     )
 

@@ -16,8 +16,12 @@ export default function SettingsView({ admin, onSessionRevoked }) {
   const [showInvite, setShowInvite] = useState(false);
   const [newFullName, setNewFullName] = useState('');
   const [newEmail, setNewEmail] = useState('');
+  const [newMobile, setNewMobile] = useState('');
   const [newAccountPassword, setNewAccountPassword] = useState('');
   const [newRole, setNewRole] = useState('staff');
+  const [editingMemberId, setEditingMemberId] = useState(null);
+  const [editFullName, setEditFullName] = useState('');
+  const [editMobile, setEditMobile] = useState('');
 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -69,15 +73,39 @@ export default function SettingsView({ admin, onSessionRevoked }) {
       const res = await api.register({
         full_name: newFullName,
         email: newEmail,
+        mobile_number: newMobile.trim() || undefined,
         password: newAccountPassword,
         role: newRole,
       });
       setNotice(`Account created for ${res.admin.email} (${getRoleLabel(res.admin.role)}).`);
       setNewFullName('');
       setNewEmail('');
+      setNewMobile('');
       setNewAccountPassword('');
       setNewRole('staff');
       setShowInvite(false);
+      loadTeam();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  function startEditMember(member) {
+    setEditingMemberId(member.id);
+    setEditFullName(member.full_name || '');
+    setEditMobile(member.mobile_number || '');
+  }
+
+  async function handleSaveMemberDetails(member) {
+    setError('');
+    setNotice('');
+    try {
+      await api.updateAdmin(member.id, {
+        full_name: editFullName.trim(),
+        mobile_number: editMobile.trim(),
+      });
+      setNotice(`Updated details for ${member.email}.`);
+      setEditingMemberId(null);
       loadTeam();
     } catch (err) {
       setError(err.message);
@@ -154,6 +182,7 @@ export default function SettingsView({ admin, onSessionRevoked }) {
         </div>
       )}
 
+      {canManageTeam && (
       <section className="card card-flush">
         <div className="card-header">
           <div>
@@ -200,6 +229,7 @@ export default function SettingsView({ admin, onSessionRevoked }) {
           </table>
         </div>
       </section>
+      )}
 
       {canManageTeam && (
         <section className="card card-flush">
@@ -207,10 +237,9 @@ export default function SettingsView({ admin, onSessionRevoked }) {
             <div>
               <h3 className="card-title">Team &amp; Role Access ({team.length})</h3>
               <p className="card-desc">
-                Single-hospital workspace.{' '}
                 {admin?.role === 'super_admin'
-                  ? 'Super Admins can create and manage all roles.'
-                  : 'Hospital Admins can create and manage Campaign Manager and Viewer / Staff accounts.'}
+                  ? 'Platform Admins can create and manage platform administrator accounts.'
+                  : 'Hospital Admins can create and manage Campaign Manager and Hospital Staff accounts within this hospital.'}
               </p>
             </div>
             <button
@@ -253,6 +282,16 @@ export default function SettingsView({ admin, onSessionRevoked }) {
                     value={newEmail}
                     onChange={(e) => setNewEmail(e.target.value)}
                     placeholder="staff@hospital.org"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="teamMobile">Mobile Number (Optional)</label>
+                  <input
+                    id="teamMobile"
+                    className="input"
+                    value={newMobile}
+                    onChange={(e) => setNewMobile(e.target.value)}
+                    placeholder="+919876543210"
                   />
                 </div>
                 <div className="field">
@@ -309,12 +348,39 @@ export default function SettingsView({ admin, onSessionRevoked }) {
                 ) : (
                   team.map((member) => {
                     const editable = canEditMember(member);
+                    const isEditing = editingMemberId === member.id;
                     return (
                       <tr key={member.id}>
                         <td className="cell-primary">
-                          {member.full_name}
-                          {member.id === admin?.id && (
-                            <span className="muted" style={{ fontWeight: 400, marginLeft: 6 }}>(You)</span>
+                          {isEditing ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                              <input
+                                className="input"
+                                style={{ padding: '4px 8px', fontSize: 12.5 }}
+                                value={editFullName}
+                                onChange={(e) => setEditFullName(e.target.value)}
+                                placeholder="Full name"
+                              />
+                              <input
+                                className="input"
+                                style={{ padding: '4px 8px', fontSize: 12 }}
+                                value={editMobile}
+                                onChange={(e) => setEditMobile(e.target.value)}
+                                placeholder="Mobile number"
+                              />
+                            </div>
+                          ) : (
+                            <>
+                              <div>
+                                {member.full_name}
+                                {member.id === admin?.id && (
+                                  <span className="muted" style={{ fontWeight: 400, marginLeft: 6 }}>(You)</span>
+                                )}
+                              </div>
+                              {member.mobile_number && (
+                                <div className="cell-secondary">{member.mobile_number}</div>
+                              )}
+                            </>
                           )}
                         </td>
                         <td>{member.email}</td>
@@ -345,13 +411,29 @@ export default function SettingsView({ admin, onSessionRevoked }) {
                         </td>
                         <td>
                           {editable ? (
-                            <button
-                              type="button"
-                              className={member.is_active ? 'btn btn-danger btn-sm' : 'btn btn-secondary btn-sm'}
-                              onClick={() => handleToggleActive(member)}
-                            >
-                              {member.is_active ? 'Deactivate' : 'Reactivate'}
-                            </button>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              {isEditing ? (
+                                <>
+                                  <button type="button" className="btn btn-primary btn-sm" onClick={() => handleSaveMemberDetails(member)}>
+                                    Save
+                                  </button>
+                                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingMemberId(null)}>
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => startEditMember(member)}>
+                                  Edit
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className={member.is_active ? 'btn btn-danger btn-sm' : 'btn btn-secondary btn-sm'}
+                                onClick={() => handleToggleActive(member)}
+                              >
+                                {member.is_active ? 'Deactivate' : 'Reactivate'}
+                              </button>
+                            </div>
                           ) : (
                             <span className="muted">—</span>
                           )}

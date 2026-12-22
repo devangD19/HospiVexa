@@ -31,7 +31,17 @@ import SegmentsView from './components/SegmentsView';
 import TemplatesView from './components/TemplatesView';
 import TokenActionView from './components/TokenActionView';
 import WhatsappConfigView from './components/WhatsappConfigView';
-import { getRoleLabel, isPlatformAdmin, isVerifiedHospitalUser } from './utils/roles';
+import {
+  canConfigureWhatsapp,
+  canManageHospitalProfile,
+  canViewAnalytics,
+  canViewCampaigns,
+  canViewLogs,
+  canViewTemplates,
+  getRoleLabel,
+  isPlatformAdmin,
+  isVerifiedHospitalUser,
+} from './utils/roles';
 
 function buildNavGroups(admin) {
   if (isPlatformAdmin(admin)) {
@@ -86,39 +96,57 @@ function buildNavGroups(admin) {
     ];
   }
 
-  return [
-    {
-      label: 'Operations',
-      items: [
-        { id: 'dashboard', label: 'Overview', subtitle: 'Hospital communication summary', icon: IconDashboard },
-        { id: 'patients', label: 'Patient Contacts', subtitle: 'Directory, consent & CSV imports', icon: IconUsers },
-        { id: 'segments', label: 'Tags & Segments', subtitle: 'Reusable hospital-scoped audiences', icon: IconList },
-        { id: 'templates', label: 'Message Templates', subtitle: 'WhatsApp-compatible approved templates', icon: IconFileText },
-        { id: 'campaigns', label: 'Campaigns', subtitle: 'Approval, scheduling & dispatch queue', icon: IconSend },
-      ],
-    },
-    {
-      label: 'Insights & Logs',
-      items: [
-        { id: 'analytics', label: 'Analytics & Reports', subtitle: 'Delivery, read & consent performance', icon: IconChart },
-        { id: 'logs', label: 'Delivery Logs', subtitle: 'Outbound attempts, webhooks & opt-outs', icon: IconList },
-      ],
-    },
-    {
+  const role = admin?.role;
+  const operationsItems = [
+    { id: 'dashboard', label: 'Overview', subtitle: 'Hospital communication summary', icon: IconDashboard },
+    { id: 'patients', label: 'Patient Contacts', subtitle: role === 'staff' ? 'Add, update & record consent' : 'Directory, consent & CSV imports', icon: IconUsers },
+    { id: 'segments', label: 'Tags & Segments', subtitle: 'Reusable hospital-scoped audiences', icon: IconList },
+  ];
+  if (canViewTemplates(role)) {
+    operationsItems.push({ id: 'templates', label: 'Message Templates', subtitle: 'WhatsApp-compatible approved templates', icon: IconFileText });
+  }
+  if (canViewCampaigns(role)) {
+    operationsItems.push({ id: 'campaigns', label: 'Campaigns', subtitle: 'Approval, scheduling & dispatch queue', icon: IconSend });
+  }
+
+  const groups = [{ label: 'Operations', items: operationsItems }];
+
+  const insightItems = [];
+  if (canViewAnalytics(role)) {
+    insightItems.push({ id: 'analytics', label: 'Analytics & Reports', subtitle: 'Delivery, read & consent performance', icon: IconChart });
+  }
+  if (canViewLogs(role)) {
+    insightItems.push({ id: 'logs', label: 'Delivery Logs', subtitle: 'Outbound attempts, webhooks & opt-outs', icon: IconList });
+  }
+  if (insightItems.length > 0) {
+    groups.push({ label: 'Insights & Logs', items: insightItems });
+  }
+
+  if (canViewCampaigns(role)) {
+    groups.push({
       label: 'Assistant',
       items: [
         { id: 'hospibot', label: 'HospiBot', subtitle: 'Hospital knowledge assistant (preview)', icon: IconMessageCircle, tag: 'Soon' },
       ],
-    },
-    {
-      label: 'Hospital & Legal',
-      items: [
-        { id: 'onboarding_status', label: 'Hospital Profile', subtitle: 'Profile, documents & verification', icon: IconShield },
-        { id: 'whatsapp_config', label: 'WhatsApp Setup', subtitle: 'Encrypted hospital Cloud API config', icon: IconMessageCircle },
-        { id: 'settings', label: 'Settings', subtitle: 'Team roles & account security', icon: IconSettings },
-      ],
-    },
-  ];
+    });
+  }
+
+  const adminItems = [];
+  if (canManageHospitalProfile(role)) {
+    adminItems.push({ id: 'onboarding_status', label: 'Hospital Profile', subtitle: 'Profile, documents & setup checklist', icon: IconShield });
+  }
+  if (canConfigureWhatsapp(role)) {
+    adminItems.push({ id: 'whatsapp_config', label: 'WhatsApp Setup', subtitle: 'Encrypted hospital Cloud API config', icon: IconMessageCircle });
+  }
+  adminItems.push({
+    id: 'settings',
+    label: role === 'admin' ? 'Staff & Settings' : 'Settings',
+    subtitle: role === 'admin' ? 'Team roles & account security' : 'Password & account security',
+    icon: IconSettings,
+  });
+  groups.push({ label: role === 'admin' ? 'Hospital & Staff' : 'Account', items: adminItems });
+
+  return groups;
 }
 
 function getInitialTab(user) {
@@ -497,12 +525,12 @@ export default function App() {
           {activeTab === 'dashboard' && verifiedHospital && <DashboardView onNavigate={handleSelectTab} />}
           {activeTab === 'patients' && verifiedHospital && <PatientsView admin={admin} />}
           {activeTab === 'segments' && verifiedHospital && <SegmentsView admin={admin} />}
-          {activeTab === 'templates' && verifiedHospital && <TemplatesView admin={admin} />}
-          {activeTab === 'campaigns' && verifiedHospital && <CampaignsView admin={admin} />}
-          {activeTab === 'whatsapp_config' && verifiedHospital && <WhatsappConfigView admin={admin} />}
-          {activeTab === 'analytics' && verifiedHospital && <AnalyticsView />}
-          {activeTab === 'logs' && verifiedHospital && <LogsView />}
-          {activeTab === 'hospibot' && verifiedHospital && <HospiBotPlaceholderView />}
+          {activeTab === 'templates' && verifiedHospital && canViewTemplates(admin.role) && <TemplatesView admin={admin} />}
+          {activeTab === 'campaigns' && verifiedHospital && canViewCampaigns(admin.role) && <CampaignsView admin={admin} />}
+          {activeTab === 'whatsapp_config' && verifiedHospital && canConfigureWhatsapp(admin.role) && <WhatsappConfigView admin={admin} />}
+          {activeTab === 'analytics' && verifiedHospital && canViewAnalytics(admin.role) && <AnalyticsView />}
+          {activeTab === 'logs' && verifiedHospital && canViewLogs(admin.role) && <LogsView />}
+          {activeTab === 'hospibot' && verifiedHospital && canViewCampaigns(admin.role) && <HospiBotPlaceholderView />}
           {(activeTab === 'onboarding_status' ||
             activeTab === 'onboarding_profile' ||
             activeTab === 'onboarding_documents') && !platformUser && (
